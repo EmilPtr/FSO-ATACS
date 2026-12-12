@@ -188,8 +188,9 @@ pinned in `voice/requirements.txt`). Run `voice\run.bat`, or
   first). Whisper's cost is mostly fixed (it always encodes a 30 s window).
 - Tested 2026-12-11: 22 typed phrases (16 old + 6 not in the examples) in
   dry run, all correct after the fixes; TTS-spoken WAVs went through
-  Whisper → model correctly. NOT yet tested: a real push-to-talk with the
-  mic while the game is running.
+  Whisper → model correctly. Live push-to-talk with the mic in game
+  (2026-12-11): the user reports it "works like a charm". No timings or
+  frame-hitch checks were taken during that run.
 - **Pinned by the user (2026-12-11), not now:** a regex fast path that
   skips the model for simple phrases ("target X", "<wing> attack my
   target", "<wing> form on my wing") and only calls the model for anything
@@ -248,7 +249,7 @@ each picked up and deleted within ~1–2 s). Log lines, verbatim:
 
 Decided, don't revisit: depart/still won't be tested (the user is confident
 they work). The handoff path stays hardcoded; the user will make a separate
-version for plain FS2. Also still open: the live mic test in game.
+version for plain FS2.
 
 ## Untested
 
