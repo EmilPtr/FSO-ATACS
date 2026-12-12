@@ -1,5 +1,6 @@
 -- atacs.lua
--- Gives wingman orders and sets the player's target from two text files.
+-- Gives orders to specific allies and targets specific ships and
+-- subsystems, from two text files written by the voice app.
 -- The files go in FSO's write folder, NOT the mod folder:
 --   %APPDATA%\HardLightProductions\FreeSpaceOpen\<launched mod>\data\
 --   e.g. ...\FreeSpaceOpen\fsport-mediavps-4.7.2\data\
@@ -18,21 +19,13 @@
 -- targeting.txt  a ship name to target, e.g.  GTC Orff
 --   If there are several name lines, the last one wins. The ship must be
 --   targetable by hand (see isTargetable).
---   A line starting with "@" presses one of the game's own targeting keys
---   instead, e.g. @TARGET_NEXT_CLOSEST_HOSTILE (names: TARGET_KEYS below).
---   Key lines run in order, one per frame, after any name line; the game
---   then behaves exactly as if the key was pressed (its own fail beep too).
 --   A line starting with "#" targets a subsystem by name: "#engine" on the
 --   current target, or "#GTC Orff|engine" (targets the ship first). The
 --   word is matched, letters only and case-insensitive, inside the
 --   subsystem's HUD name or real name ("engine" finds "Engines" and
 --   "Engine02"). Saying it again while on a match moves to the next match
 --   (closest first).
---   A line "~neutral|next" (or prev, nearest) cycles through ships of that
---   relation like the "next closest hostile" key does; the game has no
---   such key for neutrals. "~hostile|...", "~friendly|..." and "~any|..."
---   (every targetable ship) work too.
---   Order within a file: ship name, then "~", then "#", then "@" keys.
+--   Order within a file: the ship name first, then "#" lines.
 --
 -- Names match exactly first, then case-insensitively.
 --
@@ -473,98 +466,6 @@ end
 local targetByName   -- defined below
 
 ------------------------------------------------------------------------
--- targeting keys
-------------------------------------------------------------------------
--- The only keys a voice command may press: the game's targeting controls
--- (IoActionId names, matched exactly by useButtonControl).
-local TARGET_KEYS = {}
-for _, k in ipairs({
-  "TARGET_NEXT", "TARGET_PREV",
-  "TARGET_NEXT_CLOSEST_HOSTILE", "TARGET_PREV_CLOSEST_HOSTILE",
-  "TARGET_NEXT_CLOSEST_FRIENDLY", "TARGET_PREV_CLOSEST_FRIENDLY",
-  "TARGET_SHIP_IN_RETICLE", "TARGET_SUBOBJECT_IN_RETICLE",
-  "TARGET_NEXT_SUBOBJECT", "TARGET_PREV_SUBOBJECT",
-  "TARGET_NEXT_LIVE_TURRET", "TARGET_PREV_LIVE_TURRET",
-  "TARGET_NEXT_BOMB", "TARGET_PREV_BOMB",
-  "TARGET_CLOSEST_SHIP_ATTACKING_SELF", "TARGET_CLOSEST_SHIP_ATTACKING_TARGET",
-  "TARGET_TARGETS_TARGET", "TARGET_NEWEST_SHIP", "TARGET_NEXT_ESCORT_SHIP",
-  "TARGET_NEXT_UNINSPECTED_CARGO", "TARGET_PREV_UNINSPECTED_CARGO",
-  "TARGET_LAST_TRANMISSION_SENDER", "TARGET_CLOSEST_REPAIR_SHIP",
-  "STOP_TARGETING_SHIP", "STOP_TARGETING_SUBSYSTEM",
-}) do TARGET_KEYS[k] = true end
-
-local keyQueue    = {}   -- key names waiting to be pressed, oldest first
-local lastPressAt = -1   -- mission time of the last press or release
-local keyHeld     = false
-local weSetMode   = false  -- we switched the game to ADDITIVE for this press
-
--- Script key presses only count in ADDITIVE (or OVERRIDE) button mode; the
--- engine ORs them into the player's keys (FSO keycontrol.cpp).
--- FSO 26.2.0 ADDITIVE mode is a trap (release_26_2_0 source): after the
--- merge it copies ALL the player's keys of that frame back into the script
--- buffer (lua_bi = bi), which is merged again next frame, and so on. So
--- any key stays "held" forever: the script's own key (nonstop target
--- beeps) and the PLAYER's next key (weapon cycling / dual fire hundreds of
--- times a second; both seen in game 2026-12-12). Newer FSO clears it.
--- So ADDITIVE is on for exactly ONE frame per press: set it, press, and on
--- the next frame clear the buffer and go back to NORMAL (see releaseKeys).
--- If another script had already set ADDITIVE or OVERRIDE, it's left alone.
-local function pressKey(name)
-  local mode = ba.setButtonControlMode()   -- no argument: just reads it
-  if mode ~= "ADDITIVE" and mode ~= "OVERRIDE" then
-    ba.setButtonControlMode(BUTTON_CONTROL_LUA_ADDITIVE)
-    weSetMode = true
-    ba.getControlInfo():clearLuaButtonInfo()   -- drop stale bits from NORMAL mode
-  end
-  -- DOT call, not colon: FSO's useButtonControl reads (number, string)
-  -- with no self, so ":" puts the control_info where -1 should be and
-  -- raises an error popup (seen in game 2026-12-12).
-  ba.getControlInfo().useButtonControl(-1, name)
-  log("pressed " .. name)
-end
-
-local function releaseKeys()
-  local ok, err = pcall(function()
-    ba.getControlInfo():clearLuaButtonInfo()
-    if weSetMode then ba.setButtonControlMode(BUTTON_CONTROL_NORMAL) end
-  end)
-  weSetMode = false
-  if not ok then log("key release error: " .. tostring(err)) end
-end
-
--- Called every frame. A key is pressed in one frame and released on the
--- next frame of mission time: the game reads keys once per frame, before
--- this hook runs, so it sees exactly one press. Then the next key. Paused
--- = mission time stands still, so nothing is pressed or released.
-local function pressQueuedKey()
-  local t = mn.getMissionTime()
-  if t <= lastPressAt then return end
-  if keyHeld then
-    releaseKeys()
-    keyHeld = false
-    lastPressAt = t
-    return
-  end
-  if #keyQueue == 0 then return end
-  lastPressAt = t
-  keyHeld = true          -- even if the press failed: releasing is harmless
-  local ok, err = pcall(pressKey, table.remove(keyQueue, 1))
-  if not ok then log("key press error: " .. tostring(err)) end
-end
-
-local function queueKeys(keys)
-  for _, line in ipairs(keys) do
-    local k = trim(line:sub(2))
-    if TARGET_KEYS[k] then
-      keyQueue[#keyQueue + 1] = k
-    else
-      log("ignored target key '" .. line .. "': not a targeting key")
-      failSound(SOUND_TARGET_FAIL)
-    end
-  end
-end
-
-------------------------------------------------------------------------
 -- subsystems by name
 ------------------------------------------------------------------------
 local function lettersOf(s)
@@ -637,74 +538,16 @@ local function targetSubsystem(line)
   end
 end
 
-------------------------------------------------------------------------
--- cycling ships by relation (the game has no "next neutral" key)
-------------------------------------------------------------------------
--- "~neutral|next" / "|prev" / "|nearest" (also hostile, friendly, and
--- any = every targetable ship). The
--- candidates are targetable ships of that relation that aren't dying or
--- leaving, closest to the player first, like the "next closest hostile"
--- key. next/prev step on from the current target when it's one of them;
--- otherwise next starts at the closest and prev at the farthest.
-local CYCLE_RELATIONS  = { neutral = true, hostile = true, friendly = true, any = true }
-local CYCLE_DIRECTIONS = { next = true, prev = true, nearest = true }
-
-local function cycleTarget(line)
-  local rel, dir = trim(line:sub(2)):lower():match("^([^|]*)|?(.*)$")
-  rel, dir = trim(rel), trim(dir)
-  if dir == "" then dir = "next" end
-  if not (CYCLE_RELATIONS[rel] and CYCLE_DIRECTIONS[dir]) then
-    log("ignored cycle '" .. line .. "': not ~neutral/hostile/friendly/any|next/prev/nearest")
-    failSound(SOUND_TARGET_FAIL) return
-  end
-
-  local m = scanMission()
-  local player = m.player
-  if not player then log("ignored cycle '" .. line .. "': no player ship") return end
-  local here = player.Position
-  local list = {}
-  for _, s in ipairs(m.ships) do
-    if isTargetable(s, player) and not s:isDying() and not s:isDepartingWarp()
-       and not s:isDepartingDockbay()
-       and (rel == "any" or relationTo(s.Team, player.Team) == rel) then
-      list[#list + 1] = { ship = s, dist = s.Position:getDistance(here) }
-    end
-  end
-  if #list == 0 then
-    log("ignored cycle '" .. line .. "': no " .. rel .. " ship to target")
-    failSound(SOUND_TARGET_FAIL) return
-  end
-  table.sort(list, function(a, b) return a.dist < b.dist end)
-
-  local idx = (dir == "prev") and #list or 1
-  local cur = resolveTarget(m, "mytarget")
-  if cur and dir ~= "nearest" then
-    local sig = cur:getSignature()
-    for i, e in ipairs(list) do
-      if e.ship:getSignature() == sig then
-        idx = (dir == "next") and (i % #list + 1) or ((i - 2) % #list + 1)
-        break
-      end
-    end
-  end
-  targetByName(list[idx].ship.Name)   -- logs "targeted ...", or beeps
-end
-
--- "@KEY" lines are queued; "~" cycle and "#subsystem" lines run after the
--- ship name; of the other lines, the last is a ship name.
+-- "#subsystem" lines run after the ship name; of the other lines, the
+-- last is a ship name.
 local function runTargetLines(lines)
-  local names, cycles, subs, keys = {}, {}, {}, {}
+  local names, subs = {}, {}
   for _, l in ipairs(lines) do
-    local c = l:sub(1, 1)
-    if c == "@" then keys[#keys + 1] = l
-    elseif c == "#" then subs[#subs + 1] = l
-    elseif c == "~" then cycles[#cycles + 1] = l
+    if l:sub(1, 1) == "#" then subs[#subs + 1] = l
     else names[#names + 1] = l end
   end
   if #names > 0 then targetByName(names[#names]) end
-  for _, l in ipairs(cycles) do cycleTarget(l) end
   for _, l in ipairs(subs) do targetSubsystem(l) end
-  queueKeys(keys)
 end
 
 targetByName = function(name)
@@ -909,28 +752,15 @@ end
 ------------------------------------------------------------------------
 -- hooks
 ------------------------------------------------------------------------
--- Drop queued keys and never leave ADDITIVE mode on outside a mission
--- (the 26.2.0 trap, see pressKey).
-local function resetKeys()
-  keyQueue    = {}
-  lastPressAt = -1
-  if keyHeld then releaseKeys() end
-  keyHeld     = false
-end
-
 engine.addHook("On Mission Start", function()
   nextCheck = 0
   primed    = false
   dossierDone = false
-  resetKeys()
   -- pendingDelete is kept: a file left over from last mission still gets deleted
 end)
 
-engine.addHook("On Mission End", resetKeys)
-
 engine.addHook("On Frame", function()
   if not mn.isInMission() then return end
-  pressQueuedKey()   -- every frame, not just every poll
   local t = mn.getMissionTime()
   if t < nextCheck then return end
   nextCheck = t + CHECK_INTERVAL

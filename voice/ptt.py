@@ -1,11 +1,15 @@
 """Push-to-talk voice driver for ATACS (Advanced Targeting And Communications System).
 
-Hold a PTT key (config.PTT_KEYS) and speak; on release the recording goes to Whisper (speech ->
-text). A call that is only a basic targeting command goes straight to
-targeting.txt (fastpath.py); anything else goes to the local Ollama model,
-which answers in short lines:
+For SPECIFIC things only: target a ship by name, target a subsystem on a
+ship, or give an order to specific allies. Generic targeting ("next
+hostile", "nearest enemy") is left to the game's own keys.
+
+Hold a PTT key (config.PTT_KEYS) and speak; on release the recording goes
+to Whisper (speech -> text), then to the local Ollama model, which answers
+in short lines:
   "O unit|order|target" -> commands.txt   (one per line)
   "T ship"              -> targeting.txt  (ship name)
+  "T ship|part"         -> targeting.txt  ("#ship|stem": a subsystem)
 The mission's ship dossier (dossier.py) feeds the model, the Whisper hint
 and the name fixes.
 
@@ -27,7 +31,6 @@ import requests
 
 import config
 import dossier
-import fastpath
 from prompt import EXAMPLES, ORDERS, SYSTEM_PROMPT
 
 COMMAND_BASE = "commands"
@@ -217,11 +220,52 @@ def clean_name(name):
     return " ".join(words)
 
 
-def to_handoff(commands):
+# subsystem words -> the stem the game looks for inside subsystem names
+SUBSYSTEMS = [
+    ("engine", r"(?:subspace\s+)?(?:engines?|drives?|thrusters?|propulsion|motors?)"),
+    ("weapon", r"weapons?(?:\s+systems?)?|guns?"),
+    ("sensor", r"sensors?(?:\s+array)?|radar"),
+    ("communication", r"comms?(?:\s+array)?|communications?(?:\s+array)?|radio"),
+    ("navigation", r"nav(?:igation)?(?:\s+systems?)?"),
+    ("reactor", r"reactors?|power(?:\s+(?:plant|core))?"),
+    ("bridge", r"bridge"),
+    ("bay", r"(?:hangar|fighter|docking|launch)\s*bays?|hangars?"),
+]
+
+
+def subsystem_stem(word):
+    """A model-written subsystem word -> the stem the game looks for
+    ("thrusters" -> "engine", "comms" -> "communication"). Unknown words
+    pass through as plain letters (the game still searches for them)."""
+    w = re.sub(r"[^a-z ]", " ", (word or "").lower())
+    w = re.sub(r"\s+", " ", w).strip()
+    w = re.sub(r"^(?:the|their|its|his|her)\s+", "", w)
+    for stem, rx in SUBSYSTEMS:
+        if re.fullmatch(rf"(?:{rx})(?:\s+(?:subsystem|sub\s*system|system))?", w):
+            return stem
+    return w.replace(" ", "")
+
+
+# Sanity checks against what was actually SAID. The 1.5B model turns
+# generic targeting ("target bomber", "next subsystem", "target my
+# attacker") into made-up subsystem lines or orders; those are dropped.
+_PART_SAID = re.compile(r"\b(?:%s)\b" % "|".join(rx for _, rx in SUBSYSTEMS))
+_ORDER_SAID = re.compile(
+    r"\b(?:attack|destroy|kill|engage|hit|shoot|take\s+(?:out|down)|go\s+after"
+    r"|disable|cripple|immobili[sz]e|disarm"
+    r"|guard|protect|defend|escort|cover|help|assist|watch"
+    r"|evade|avoid|break|get\s+away"
+    r"|form|regroup|rejoin|fall\s+in|follow"
+    r"|depart|leave|warp|retreat|return|rtb|bug\s+out|go\s+home"
+    r"|hold|stop|halt|stay|wait|still)\b", re.I)
+
+
+def to_handoff(commands, said=None):
     """Parsed commands -> (command lines, targeting lines). Targeting lines
     are a ship name (only the last one is kept, like the game) and "#..."
     subsystem lines. Drops anything malformed; the game checks the rest
-    (names, teams, target rules)."""
+    (names, teams, target rules). said: the transcript; when given,
+    subsystem lines need a part word in it and orders an order word."""
     order_lines, target_name, sub_lines = [], None, []
     d = DOSSIER.current
     unit_names = dossier.unit_names(d) if d else {}
@@ -231,8 +275,11 @@ def to_handoff(commands):
             # "T mytarget|juna 2" (from "target our juna 2"): a part never
             # has a number, so the "part" is really a ship name
             c = ("T", c[2])
+        if c[0] == "S" and said is not None and not _PART_SAID.search(said.lower()):
+            log(f"  (dropped T {c[1]}|{c[2]}: no ship part was said)")
+            continue
         if c[0] == "S":
-            stem = fastpath.subsystem_stem(c[2])
+            stem = subsystem_stem(c[2])
             ship = clean_name(c[1])
             if ship.lower() in MYTARGET_WORDS:
                 ship = ""
@@ -248,6 +295,9 @@ def to_handoff(commands):
             continue
 
         _, unit, order, target = c
+        if said is not None and not _ORDER_SAID.search(said):
+            log(f"  (dropped O {unit}|{order}|{target}: no order was said)")
+            continue
         target = clean_name(target)
         order = order.lower()
         order = ORDER_SYNONYMS.get(order, order)
@@ -316,14 +366,6 @@ def handle_text(text, dry_run=False):
     if not text:
         log("  (heard nothing)")
         return
-    # targeting-key phrases skip the model (see fastpath.py)
-    lines = fastpath.match(text)
-    if lines:
-        log(f"  fast path -> targeting.txt: {' '.join(lines)}")
-        if not dry_run:
-            write_handoff(TARGET_BASE, lines)
-        return
-
     t0 = time.monotonic()
     try:
         reply = ask_model(text)
@@ -332,7 +374,7 @@ def handle_text(text, dry_run=False):
         return
     log(f"  model ({time.monotonic() - t0:.2f}s): {reply.strip()!r}")
 
-    order_lines, target_lines = to_handoff(parse_reply(reply))
+    order_lines, target_lines = to_handoff(parse_reply(reply), text)
     if not order_lines and not target_lines:
         log("  -> no command")
         return
@@ -355,10 +397,9 @@ def handle_text(text, dry_run=False):
 WHISPER_HINT = (
     "FreeSpace radio. Alpha, Beta, Gamma, Delta wing. Alpha 2, Beta 3. "
     "Attack my target. Form on my wing. Disable, disarm, guard, depart. "
-    "Target Arjuna 2. Cargo Gamma. GTC Orff. Target the nearest hostile, next neutral, "
-    "next bomber, turret, subsystem, the ship in my reticle, my attacker. "
-    "Target their engines, weapons, sensors, comms, navigation, reactor, "
-    "bridge, hangar bay. Clear target."
+    "Target Arjuna 2. Cargo Gamma. GTC Orff. Target the Orff's engines. "
+    "Target their weapons, sensors, comms, navigation, reactor, bridge, "
+    "hangar bay."
 )
 
 

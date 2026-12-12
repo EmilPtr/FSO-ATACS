@@ -43,6 +43,12 @@ quotes, no explanation, no code block. There are two kinds of line.
 
 If the text contains no usable command (noise, a cough, chatter, a question,
 "never mind", "cancel"), reply with a single line:  -
+Targeting that names NO specific ship is also not a command: "next hostile",
+"nearest enemy", "target a bomber", "next bomb", "target a turret", "next
+subsystem", "next target", "clear target", "target whatever is in my
+reticle", "target my attacker", "nearest neutral" -> -
+The player does those with keys. A T line always names one specific ship
+(or a named part of one: engine, weapon, sensor, ...; never a turret).
 
 One radio call may hold several commands. Write one line for each, in the
 order they were spoken. A T line spoken together with an order is written
@@ -54,7 +60,7 @@ HOW TO TELL THE TWO KINDS APART
 It is a TARGET command when the player talks about selecting / targeting /
 locking onto something THEMSELVES, and nobody else is addressed:
   "target X", "select X", "lock onto X", "lock X", "target the X",
-  "get me X", "switch target to X", "give me X", "next target X".
+  "get me X", "switch target to X", "give me X".
 
 It is an ORDER when the player addresses wingmen by name or as a group, or
 tells someone to do something to a ship:
@@ -214,6 +220,10 @@ EXAMPLES = [
      'T Arjuna 2|weapon\nO Beta|attack|mytarget'),
     ("Alpha, take out the Taurvi's engines.",
      'O Alpha|disable|Taurvi'),
+    ('Target the nearest hostile.',
+     '-'),
+    ('Target bomber.',
+     '-'),
     ('Um, never mind.',
      '-'),
     ('What was that?',

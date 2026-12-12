@@ -7,8 +7,13 @@ lines below were written with the old tag). The Knossos mod id, folder
 name and `mod_flag` are still `VoiceCommandPipeReader`. GitHub:
 https://github.com/EmilPtr/FSO-ATACS
 
-FreeSpace 2 Open mod (Knossos.NET, FSO 26.2.0) for giving wingman orders and
-selecting targets by voice.
+FreeSpace 2 Open mod (Knossos.NET, FSO 26.2.0). By voice, for SPECIFIC
+things only: target a ship by name, target a named subsystem on a ship, or
+give an order to specific allies. **User's decision (2026-12-12): generic
+targeting (next/nearest hostile, bombers, turrets, subsystem cycling,
+reticle, attacker, clear target, ...) is NOT done by voice at all**; the
+player uses the game's keys. Voice was clunky for dogfighting; it's for
+capital ships, subsystems, named targets and wingman orders.
 
 Pipeline: Whisper (speech → text) → small local Ollama model (text → command
 lines) → writer drops a file in FSO's write folder → `content/data/scripts/atacs.lua`
@@ -83,47 +88,26 @@ left off `-mod`. The package must be saved in mod.json for this to work.
   ship or wing has that name. Target is a ship name, `mytarget`, or empty. Several lines are
   allowed, for example one sentence that holds two orders.
 - `targeting.txt`: a ship name. If there are several name lines, the last
-  wins. A line `@KEY` instead presses one of the game's own targeting keys
-  (whitelist `TARGET_KEYS` in atacs.lua: IoActionId names such as
-  `TARGET_NEXT_CLOSEST_HOSTILE`, `STOP_TARGETING_SHIP`). Key lines run in
-  order, one per frame of mission time, after any name line. How (FSO
-  source, 2026-12-12): `ba.setButtonControlMode(BUTTON_CONTROL_LUA_ADDITIVE)`
-  once (script presses are ignored in NORMAL mode; another script's
-  OVERRIDE is left alone), then `ba.getControlInfo().useButtonControl(-1,
-  NAME)` (exact, case-sensitive IoActionId name). DOT call, not colon: the
-  engine reads `(number, string)` with no self, so `:` gives an error
-  popup (seen in game). `clearLuaButtonInfo` takes no arguments, so `:` is
-  harmless there. The engine ORs it into
-  the player's keys and runs the same code as a real key press, including
-  its own fail beep.
+  wins.
   A line `#stem` / `#Ship Name|stem` targets a subsystem by name
   (2026-12-12): the ship first if given, then a subsystem of the current
   target whose `NameOnHUD` or `Name` (letters only, lowercase) contains the
   stem. Intact + `Targetable` ones first, closest to the player first;
   saying it again while on a match moves to the next. Set with
   `player.TargetSubsystem = ss` (only ever a real subsystem) and read back.
-  A line `~relation|direction` (2026-12-12; relation neutral/hostile/
-  friendly via `relationTo` = IFF, or `any` = no relation check, direction next/prev/nearest) cycles
-  ships in Lua: targetable, not dying/departing, sorted by distance;
-  next/prev step from the current target if it's in the list, else next
-  = closest, prev = farthest; then `targetByName`. Neutrals have no game
-  key, so this is the only way. The fast path also uses it for "nearest
-  hostile/friendly": pressing `STOP_TARGETING_SHIP` first (the old way)
-  makes FSO's `hud_cease_targeting` print "Deactivating targeting system"
-  and turn auto-targeting off (user saw the message on every call).
-  "Target bomber" is now just `TARGET_NEXT_BOMB`, no stop key.
-  Name lines run first, then `~`, then `#` lines, then `@` keys are queued.
-  **FSO 26.2.0 ADDITIVE mode is a trap**
-  (read in the release_26_2_0 source): after merging, it copies ALL of the
-  player's keys of that frame back into the script buffer (`lua_bi = bi`),
-  which is merged again the next frame, forever. In game this gave nonstop
-  target beeps (the script's key) and, worse, the PLAYER's next keys stuck
-  on (weapon cycling + dual fire hundreds of times a second). Newer FSO
-  master clears the buffer instead. So ADDITIVE is on for exactly ONE frame
-  per press: switch to ADDITIVE, press; next frame of mission time
-  `clearLuaButtonInfo()` and back to `BUTTON_CONTROL_NORMAL`; the next
-  queued key a frame after that. Never leave ADDITIVE on. Note the engine's typo:
-  `TARGET_LAST_TRANMISSION_SENDER`.
+  Name lines run first, then `#` lines.
+- **Removed 2026-12-12** (user's decision above): `@KEY` lines (pressing
+  the game's targeting keys) and `~relation|next/prev/nearest` lines
+  (Lua cycling, incl. neutrals). Engine findings kept in case they return:
+  script key presses need `ba.setButtonControlMode(BUTTON_CONTROL_LUA_ADDITIVE)`
+  and `ba.getControlInfo().useButtonControl(-1, NAME)` (DOT call; `:` gives
+  an error popup). **FSO 26.2.0 ADDITIVE mode is a trap**: after merging
+  it copies all the player's keys back into the script buffer (`lua_bi =
+  bi`), so keys stick on forever (seen in game: nonstop beeps, weapon
+  cycling + dual fire). The fix was ADDITIVE for exactly one frame per
+  press, then `clearLuaButtonInfo()` + `BUTTON_CONTROL_NORMAL`. The
+  `STOP_TARGETING_SHIP` key prints "Deactivating targeting system" and
+  turns auto-targeting off. Engine typo: `TARGET_LAST_TRANMISSION_SENDER`.
 - `dossier.txt`: written BY THE GAME on the first poll of each mission
   (`.tmp`, then `cf.renameFile`; written directly if the rename fails).
   In game the rename has always failed so far, and the direct write works;
@@ -281,27 +265,20 @@ pinned in `voice/requirements.txt`). Run `voice\run.bat`, or
   Whisper → model correctly. Live push-to-talk with the mic in game
   (2026-12-11): the user reports it "works like a charm". No timings or
   frame-hitch checks were taken during that run.
-- **Fast path** (`voice/fastpath.py`, 2026-12-12): a whole call that is
-  one targeting-KEY command skips the model (saves ~0.6 s) and writes
-  `@KEY` lines. Covers next/previous/nearest hostile and friendly, bomb or
-  bomber, turret, subsystem (next/prev/in reticle), ship in reticle, my
-  attacker, target's attacker, target's target, newest ship, escort,
-  uninspected cargo, last sender, repair ship, next/prev ship, clear target,
-  clear subsystem. Whisper often mishears "reticle" (user, 2026-12-12):
-  `_RETICLE` also takes radical/radicle, ridicule, article, particle,
-  vertical, retical... (guessed variants, the real ones weren't logged).
-  Also next/prev/nearest neutral (`~neutral|...`; "natural" too), and
-  plain "target" / "next" / "previous" / "cycle targets" = the T key
-  (`TARGET_NEXT`/`TARGET_PREV`); "nearest ship" / "target anything" =
-  `~any|nearest`.
-  "Nearest hostile/friendly/neutral" = `~x|nearest` (see Formats). Anything else goes to the model. Tested on 35 typed
-  phrases (35/35).
-  **User's decision (2026-12-12): targeting a specific ship or subsystem by
-  name is NOT on the fast path**; the model does it. (It briefly was, with
-  dossier-checked names; removed.)
+- **No fast path** (2026-12-12): `voice/fastpath.py` (regex → targeting
+  keys, ~0.6 s faster) was deleted with the generic targeting; every call
+  goes to the model. The prompt tells the model that targeting with no
+  specific ship ("next hostile", "target a bomber", "target a turret",
+  "next subsystem", "clear target", ...) is `-`. The 1.5B model still
+  made up commands for some of them ("target bomber" → `T mytarget|engine`,
+  "next subsystem" → `#sensor`, "target my attacker" → `all|attack|mytarget`),
+  so `to_handoff` checks the transcript: a `T ship|part` line needs a part
+  word that was said (`_PART_SAID`, from `SUBSYSTEMS`), an `O` line an
+  order word (`_ORDER_SAID`). None of the 28 prompt examples is dropped by
+  it; 17/17 dry-run phrases right (2026-12-12).
 - Subsystem targeting via the model: `T ship|part` (`T mytarget|part` =
   the current target), parsed to `#ship|stem` / `#stem` lines; part words
-  map to stems in `fastpath.subsystem_stem` (engines/drive/thrusters →
+  map to stems in `ptt.subsystem_stem` (engines/drive/thrusters →
   `engine`, weapons/guns → `weapon`, sensors/radar → `sensor`,
   comms/radio → `communication`, nav → `navigation`, reactor/power →
   `reactor`, bridge, hangar/fighter bay → `bay`). A "part" with a digit is
@@ -367,10 +344,9 @@ each picked up and deleted within ~1–2 s). Log lines, verbatim:
 ## Action items (set by the user 2026-12-11)
 
 1. **Ship dossier.** Done 2026-12-12, works in game (see Voice side).
-2+3. **Regex fast path + basic targeting commands**, combined by the user.
-   Built 2026-12-12 (see Formats and Voice side); works in game (user,
-   2026-12-12), including subsystem targeting by name and the
-   `On Mission End` key release.
+2+3. **Regex fast path + basic targeting commands.** Built and worked in
+   game 2026-12-12, then removed the same day by the user's decision
+   (voice is for specific ships/subsystems/orders only; see top).
 4. **Audiovisual feedback** when a command is carried out or ignored.
    Done 2026-12-12, works in game (see Formats).
 5. **`all` unit in Lua.** Done 2026-12-12, works in game (see Formats);

@@ -2,13 +2,19 @@
 
 A FreeSpace 2 Open mod.
 
-Give wingman orders and pick targets by voice in FreeSpace 2 Open
-(tested with FS Port on FSO 26.2.0). Hold **Space**, speak, release:
+Voice commands for the things that are slow with keys and the comm menu:
+**targeting a specific ship, targeting a specific subsystem on a ship, and
+giving orders to specific allies** (tested with FS Port on FSO 26.2.0).
+Hold **Space**, speak, release:
 
-> "Alpha, attack my target." · "Beta, protect Cargo Gamma." ·
-> "Everyone form on me." · "Target the nearest bomber." ·
-> "Next subsystem." · "Target their engines." · "Target Arjuna 2." ·
-> "Clear target."
+> "Target the Orff's engines." · "Target their reactor." ·
+> "Target Arjuna 2." · "Alpha, attack my target." ·
+> "Beta, protect Cargo Gamma." · "Everyone form on me."
+
+It's built for capital ships, subsystems, named targets and wingman
+orders. Fast, generic targeting (next hostile, nearest bomber, turrets,
+cycling subsystems, clear target, ...) stays on the game's own keys: voice
+is too slow for that in a dogfight, so ATACS deliberately ignores it.
 
 Wingmen answer over the radio, with voice, exactly as they do for the
 comm menu; refused orders get a "negative", and failed targeting gets the
@@ -21,14 +27,14 @@ Everything runs locally. There is no cloud service and no account.
 ```
 mic ──► Whisper (speech → text, on the GPU via OpenVINO)
           │
-          ├─ targeting-key phrase? ───► regex fast path ─┐
-          │                                                 │
-          └─ anything else ──► local LLM (Ollama,           │
-                               qwen2.5:1.5b) → command lines│
-                                                            ▼
-                         commands.txt / targeting.txt in FSO's write folder
-                                                            │
-                         atacs.lua (in game) polls, runs, deletes
+          ▼
+        local LLM (Ollama, qwen2.5:1.5b) → command lines
+          │
+          ▼
+        commands.txt / targeting.txt in FSO's write folder
+          │
+          ▼
+        atacs.lua (in game) polls, runs, deletes
 ```
 
 - **Game side** (`content/`): a Lua script that polls for the two
@@ -40,10 +46,7 @@ mic ──► Whisper (speech → text, on the GPU via OpenVINO)
   dossier so the model and Whisper know this mission's ship names, and
   snaps misheard names ("our Juna 2") to real ones ("Arjuna 2").
 
-About 0.6–0.8 s from releasing the key to the order landing; targeting
-phrases on the fast path ("next hostile", "clear target", ...) skip the
-model and are near-instant; targeting a ship or subsystem by name goes
-through the model.
+About 0.6–0.8 s from releasing the key to the order or target landing.
 
 ## Requirements
 
@@ -128,25 +131,21 @@ like the comm menu's *All Fighters*. Several orders in one breath work:
 too: "Tell Beta to attack my target" orders the Beta wing (say "Beta 2"
 for the single ship).
 
-**Targeting** (key phrases press the game's own targeting keys; names go
-through the model):
+**Targeting** (a specific ship or a part of one):
 
 | You say | Does |
 |---|---|
-| "next / previous hostile", "nearest enemy" | cycles or picks the closest hostile |
-| "next / nearest friendly" | same for friendlies |
-| "target", "next", "next target", "previous", "cycle targets" | next / previous ship of any kind, like the T key |
-| "nearest ship", "target anything" | the closest targetable ship of any kind |
-| "next / previous / nearest neutral" | same for neutral ships (cargo, civilians, ...); the game has no key for this, so ATACS does it |
-| "target bomber", "next bomber" | hostile bombs and bombers |
-| "target turret", "next turret" | live turrets on your target |
-| "next / previous subsystem", "subsystem in my reticle" | subsystems |
-| "target engines", "target their weapons", "target the Orff's reactor", "target sensors on Freighter 1" | a subsystem by name (engines, weapons, sensors, comms, navigation, reactor, bridge, hangar); say it again for the next one |
-| "what's in my reticle" | ship in reticle |
-| "target my attacker", "my target's attacker", "my target's target" | |
-| "newest ship", "escort", "uninspected cargo", "the sender", "repair ship" | |
-| "clear target", "clear subsystem" | turns targeting off |
-| "target Arjuna 2" | that ship by name |
+| "target Arjuna 2", "lock onto Cargo Gamma" | that ship, by name |
+| "target the Orff's engines", "target sensors on Freighter 1" | that ship, then that subsystem |
+| "target their reactor", "target the engines" | that subsystem on your current target; say it again for the next one |
+| "target Arjuna 1 and have Alpha attack it" | targeting and orders in one call |
+
+Subsystem words: engines (drive, thrusters), weapons (guns), sensors
+(radar), comms, navigation, reactor (power), bridge, hangar (fighter bay).
+
+Anything without a specific ship ("next hostile", "target a bomber",
+"target a turret", "next subsystem", "clear target") is ignored: use the
+game's keys for those.
 
 ## Files
 
@@ -155,7 +154,6 @@ content/data/tables/atacs-sct.tbm   loads the script at game start
 content/data/scripts/atacs.lua      all game-side logic
 voice/run.bat                       starts the push-to-talk app
 voice/ptt.py                        push-to-talk app (Whisper + model + writer)
-voice/fastpath.py                   regex fast path for targeting keys
 voice/dossier.py                    mission ship list: prompt, hint, name snapping
 voice/prompt.py                     the model's instructions and examples
 voice/config.py                     settings
@@ -164,15 +162,13 @@ CLAUDE.md                           detailed dev notes and engine findings
 ```
 
 The handoff format (`commands.txt`: `unit|order|target` per line;
-`targeting.txt`: a ship name, `@TARGETING_KEY`, `~neutral|next`, or
-`#subsystem` / `#Ship Name|subsystem`) is documented at the top
+`targeting.txt`: a ship name, or `#subsystem` / `#Ship Name|subsystem`) is documented at the top
 of `atacs.lua` and in `CLAUDE.md`, if you want to drive it from
 something else.
 
 ## Known limits
 
-- Built and tested against FSO **26.2.0**. It works around a 26.2.0 bug in
-  scripted key presses; other versions may behave differently.
+- Built and tested against FSO **26.2.0**; other versions untested.
 - The mission's per-ship "accepted orders" settings aren't visible to Lua,
   so ships the mission designer locked can still be ordered.
 - Team checks are same-team / other-team, so neutral ships (cargo,
@@ -183,5 +179,5 @@ something else.
 
 Use a debug build in Knossos and search `fs2_open.log`
 (`%APPDATA%\HardLightProductions\FreeSpaceOpen\data\`) for `[atacs]`:
-every order, refusal and key press is logged. The voice app prints what
+every order, refusal and targeting is logged. The voice app prints what
 Whisper heard, what the model answered, and what was written.
