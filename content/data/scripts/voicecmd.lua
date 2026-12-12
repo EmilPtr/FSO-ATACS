@@ -22,6 +22,12 @@
 --   instead, e.g. @TARGET_NEXT_CLOSEST_HOSTILE (names: TARGET_KEYS below).
 --   Key lines run in order, one per frame, after any name line; the game
 --   then behaves exactly as if the key was pressed (its own fail beep too).
+--   A line starting with "#" targets a subsystem by name: "#engine" on the
+--   current target, or "#GTC Orff|engine" (targets the ship first). The
+--   word is matched, letters only and case-insensitive, inside the
+--   subsystem's HUD name or real name ("engine" finds "Engines" and
+--   "Engine02"). Saying it again while on a match moves to the next match
+--   (closest first).
 --
 -- Names match exactly first, then case-insensitively.
 --
@@ -546,28 +552,106 @@ local function queueKeys(keys)
   end
 end
 
--- "@KEY" lines are queued; of the other lines, the last is a ship name.
+------------------------------------------------------------------------
+-- subsystems by name
+------------------------------------------------------------------------
+local function lettersOf(s)
+  return ((s or ""):lower():gsub("[^a-z]", ""))
+end
+
+-- "#word" or "#Ship Name|word": target a subsystem whose name contains
+-- word. Intact and targetable ones first, closest to the player first; if
+-- the current subsystem is already one of them, the next one.
+local function targetSubsystem(line)
+  local body = trim(line:sub(2))
+  local shipName, word = body:match("^(.-)|(.*)$")
+  if not shipName then word = body end
+  word = lettersOf(word)
+  if word == "" then log("ignored subsystem '" .. line .. "': no name") failSound(SOUND_TARGET_FAIL) return end
+  if shipName and trim(shipName) ~= "" then
+    if not targetByName(trim(shipName)) then return end   -- it logged and beeped
+  end
+
+  local m = scanMission()
+  local player = m.player
+  if not player then log("ignored subsystem '" .. line .. "': no player ship") return end
+  local ship = resolveTarget(m, "mytarget")
+  if not ship then
+    log("ignored subsystem '" .. line .. "': no ship targeted")
+    failSound(SOUND_TARGET_FAIL) return
+  end
+
+  local intact, broken = {}, {}
+  for i = 1, #ship do
+    local ss = ship[i]
+    if ss and ss:isValid() and ss.Targetable then
+      if lettersOf(ss.NameOnHUD):find(word, 1, true) or lettersOf(ss.Name):find(word, 1, true) then
+        if ss.HitpointsLeft > 0 then intact[#intact + 1] = ss else broken[#broken + 1] = ss end
+      end
+    end
+  end
+  local matches = (#intact > 0) and intact or broken
+  if #matches == 0 then
+    log("ignored subsystem '" .. line .. "': " .. ship.Name .. " has no '" .. word .. "' subsystem")
+    failSound(SOUND_TARGET_FAIL) return
+  end
+
+  local here = player.Position
+  local dist = {}
+  for _, ss in ipairs(matches) do
+    local ok, d = pcall(function() return ss.WorldPosition:getDistance(here) end)
+    dist[ss.Name] = ok and d or 0
+  end
+  table.sort(matches, function(a, b) return dist[a.Name] < dist[b.Name] end)
+
+  -- already on one of them: take the next (wraps around)
+  local pick = matches[1]
+  local cur = player.TargetSubsystem
+  if cur and cur:isValid() then
+    for i, ss in ipairs(matches) do
+      if ss.Name == cur.Name then pick = matches[i % #matches + 1] break end
+    end
+  end
+
+  -- Only ever assign a real subsystem: TargetSubsystem = nil clears the
+  -- whole target (see CLAUDE.md). Read back to confirm.
+  player.TargetSubsystem = pick
+  local now = player.TargetSubsystem
+  if now and now:isValid() and now.Name == pick.Name then
+    log("targeted subsystem " .. pick.Name .. " (" .. pick.NameOnHUD .. ") on " .. ship.Name)
+  else
+    log("ignored subsystem '" .. line .. "': engine refused " .. pick.Name)
+    failSound(SOUND_TARGET_FAIL)
+  end
+end
+
+-- "@KEY" lines are queued; "#subsystem" lines run after the ship name; of
+-- the other lines, the last is a ship name.
 local function runTargetLines(lines)
-  local names, keys = {}, {}
+  local names, subs, keys = {}, {}, {}
   for _, l in ipairs(lines) do
-    if l:sub(1, 1) == "@" then keys[#keys + 1] = l else names[#names + 1] = l end
+    local c = l:sub(1, 1)
+    if c == "@" then keys[#keys + 1] = l
+    elseif c == "#" then subs[#subs + 1] = l
+    else names[#names + 1] = l end
   end
   if #names > 0 then targetByName(names[#names]) end
+  for _, l in ipairs(subs) do targetSubsystem(l) end
   queueKeys(keys)
 end
 
 targetByName = function(name)
   local m = scanMission()
   local player = m.player
-  if not player then log("ignored target '" .. name .. "': no player ship") return end
+  if not player then log("ignored target '" .. name .. "': no player ship") return false end
   local ship = findShip(m, name)
   if not ship then
     log("ignored target '" .. name .. "': no ship by that name")
-    failSound(SOUND_TARGET_FAIL) return
+    failSound(SOUND_TARGET_FAIL) return false
   end
   if not isTargetable(ship, player) then
     log("ignored target '" .. name .. "': " .. ship.Name .. " is not targetable")
-    failSound(SOUND_TARGET_FAIL) return
+    failSound(SOUND_TARGET_FAIL) return false
   end
 
   -- Plain assignment is what works in game (proven 2026-12-11). Changing
@@ -595,10 +679,11 @@ targetByName = function(name)
 
   if targetIsSet() then
     log("targeted " .. ship.Name)
-  else
-    log("ignored target '" .. name .. "': engine refused to target " .. ship.Name)
-    failSound(SOUND_TARGET_FAIL)
+    return true
   end
+  log("ignored target '" .. name .. "': engine refused to target " .. ship.Name)
+  failSound(SOUND_TARGET_FAIL)
+  return false
 end
 
 ------------------------------------------------------------------------

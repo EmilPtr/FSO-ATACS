@@ -5,7 +5,8 @@ Give wingman orders and pick targets by voice in FreeSpace 2 Open
 
 > "Alpha, attack my target." · "Beta, protect Cargo Gamma." ·
 > "Everyone form on me." · "Target the nearest bomber." ·
-> "Next subsystem." · "Target Arjuna 2." · "Clear target."
+> "Next subsystem." · "Target their engines." · "Target Arjuna 2." ·
+> "Clear target."
 
 Wingmen answer over the radio, with voice, exactly as they do for the
 comm menu; refused orders get a "negative", and failed targeting gets the
@@ -129,6 +130,7 @@ like the comm menu's *All Fighters*. Several orders in one breath work:
 | "target bomber", "next bomber" | hostile bombs and bombers |
 | "target turret", "next turret" | live turrets on your target |
 | "next / previous subsystem", "subsystem in my reticle" | subsystems |
+| "target engines", "target their weapons", "target the Orff's reactor", "target sensors on Freighter 1" | a subsystem by name (engines, weapons, sensors, comms, navigation, reactor, bridge, hangar); say it again for the next one |
 | "what's in my reticle" | ship in reticle |
 | "target my attacker", "my target's attacker", "my target's target" | |
 | "newest ship", "escort", "uninspected cargo", "the sender", "repair ship" | |
@@ -162,8 +164,6 @@ something else.
   so ships the mission designer locked can still be ordered.
 - Team checks are same-team / other-team, so neutral ships (cargo,
   buoys) can't be guarded and can be attacked.
-- Targeting a named subsystem ("target their engines") isn't supported;
-  use "next subsystem" or "subsystem in my reticle".
 - The handoff folder is hardcoded per launched mod (`config.py`).
 
 ## Debugging

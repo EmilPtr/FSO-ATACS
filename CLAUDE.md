@@ -88,7 +88,15 @@ left off `-mod`. The package must be saved in mod.json for this to work.
   popup (seen in game). `clearLuaButtonInfo` takes no arguments, so `:` is
   harmless there. The engine ORs it into
   the player's keys and runs the same code as a real key press, including
-  its own fail beep. **FSO 26.2.0 ADDITIVE mode is a trap**
+  its own fail beep.
+  A line `#stem` / `#Ship Name|stem` targets a subsystem by name
+  (2026-12-12): the ship first if given, then a subsystem of the current
+  target whose `NameOnHUD` or `Name` (letters only, lowercase) contains the
+  stem. Intact + `Targetable` ones first, closest to the player first;
+  saying it again while on a match moves to the next. Set with
+  `player.TargetSubsystem = ss` (only ever a real subsystem) and read back.
+  Name lines run first, then `#` lines, then `@` keys are queued.
+  **FSO 26.2.0 ADDITIVE mode is a trap**
   (read in the release_26_2_0 source): after merging, it copies ALL of the
   player's keys of that frame back into the script buffer (`lua_bi = bi`),
   which is merged again the next frame, forever. In game this gave nonstop
@@ -261,7 +269,15 @@ pinned in `voice/requirements.txt`). Run `voice\run.bat`, or
   attacker, target's attacker, target's target, newest ship, escort,
   uninspected cargo, last sender, repair ship, next/prev ship, clear target,
   clear subsystem. "Nearest X" = `STOP_TARGETING_SHIP` then the "next
-  closest" key. Anything with an order in it goes to the model. Tested on
+  closest" key. Subsystems by name: engines/drive/thrusters → `engine`,
+  weapons/guns → `weapon`, sensors/radar → `sensor`, comms/radio →
+  `communication`, nav → `navigation`, reactor/power → `reactor`, bridge,
+  hangar/fighter bay → `bay`; optional ship ("the Orff's engines",
+  "engines on the Orff", "Orff engines"), which must be in the dossier or
+  the call goes to the model (so "Alpha disable engines" stays an order).
+  A trailing number word in a ship name becomes digits ("freighter one").
+  Without that, "target freighter one's engines" went to the model and
+  came out as `all|disable|mytarget`. Tests: 20/20 subsystem phrases. Anything with an order in it goes to the model. Tested on
   33 typed phrases (33/33); per the user, fast path is for targeting only.
 - Ship dossier (`voice/dossier.py`, 2026-12-12): ptt.py checks
   `dossier.txt` every 1 s and, on a new one, re-caches the model prompt in
@@ -330,7 +346,9 @@ version for plain FS2.
 
 ## Untested
 
-- the targeting fast path / key presses in game (items 2+3)
+- the targeting fast path / key presses in game (items 2+3), after the
+  one-frame ADDITIVE fix
+- subsystem targeting by name in game
 - later-wave ship names in the dossier
 - the `set-player-target` SEXP fallback (never needed so far)
 - "none"-rule orders (depart, still): skipped by choice
