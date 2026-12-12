@@ -219,6 +219,14 @@ def to_handoff(commands):
             target = "mytarget"               # "Alpha, attack!" means the player's target
         if target != "mytarget":
             target = dossier.snap(target, target_names)
+        if order == "form" and d and target in d.wings:
+            # "form on Alpha": a wing isn't a ship. The player's own wing
+            # means the player; another wing means its first ship.
+            members = [s.name for s in d.ships if s.wing == target]
+            if d.player.rsplit(" ", 1)[0] == target or not members:
+                target = ""
+            else:
+                target = members[0]
         if unit.lower() in ("all", "everyone"):
             unit = "all"     # the game orders every fighter/bomber it can
         else:

@@ -76,6 +76,8 @@ left off `-mod`. The package must be saved in mod.json for this to work.
 - `targeting.txt`: a ship name. If there are several lines, the last wins.
 - `dossier.txt`: written BY THE GAME on the first poll of each mission
   (`.tmp`, then `cf.renameFile`; written directly if the rename fails).
+  In game the rename has always failed so far, and the direct write works;
+  not investigated.
   Every parsed ship (present or still to arrive) as
   `ship|name|display|wing|relation|type|class`, plus `mission|`, `player|`,
   `wing|name|display|relation` lines, ending with `end`. Relation is
@@ -84,9 +86,30 @@ left off `-mod`. The package must be saved in mod.json for this to work.
 - Orders: attack, disable, disarm (enemy target); guard (friendly target);
   evade (any target); form (optional friendly target, defaults to the
   player); depart, still (no target).
-- An invalid command of any kind does nothing in game, logs one
+- An invalid command of any kind orders nothing, logs one
   `[voicecmd] ignored ...` line, and the file is still deleted. This
   includes bad targeting lines and empty files.
+- Feedback (2026-12-12), copied from the comm menu (FSO
+  `hudsquadmsg.cpp`): one built-in radio message per command line from a
+  random ordered ship (`mn.sendBuiltinMessage`; ships with
+  `no-builtin-messages` are skipped). Replies: attack/disable/disarm →
+  ATTACK/DISABLE/DISARM_TARGET, guard → PROTECT_TARGET (YESSIR if no
+  enemy is present, like the menu), form → FORM_ON_MY_WING, depart →
+  WARP_OUT, evade/still → YESSIR. Refused → NOSIR from an addressed ship,
+  or NO_TARGET when `mytarget`/a required target is missing. No ship to
+  answer → interface sound "10" (GENERAL_FAIL). Failed voice targeting →
+  game sound "28" (TARGET_FAIL, the targeting keys' beep). Retail-style
+  sounds.tbl entries are named by their number. The old plain HUD message
+  is now only a fallback when no radio message could be sent.
+  `mn.sendBuiltinMessage(sender, subject, type)`: subject NEVER nil (FSO's
+  argument check rejects it with an error popup, even inside pcall,
+  despite the docs). For "no subject" pass an invalid ship handle
+  (`mn.Ships["<nonexistent name>"]`); the engine treats it as none.
+  `ad.playGameSound(n)` takes the tbl NUMBER (looked up as the name "n"),
+  not a soundentry; passing one, or a missing number, gives an error popup.
+  Check `ad.getSoundentry("n"):isValid()` first (silent).
+  `ad.playInterfaceSoundByName("10")` also pops up an error if the name
+  is missing, and there's no silent check for interface sounds.
 - Names match exactly first, then case-insensitively. Ships and wings are
   scanned once per file that is run, not once per lookup.
 
@@ -155,7 +178,9 @@ pinned in `voice/requirements.txt`). Run `voice\run.bat`, or
   fields dropped, order synonyms mapped (escort → guard, ...), unit
   suffixes (wing/squad/...) stripped, misheard wing names fixed (better →
   Beta, gamer → Gamma), "on me" targets emptied, "all"/"everyone" → one
-  `all` line (the game expands it), guard with no target → form, attack/disable/disarm/evade
+  `all` line (the game expands it), form on a wing → the player
+  if it's the player's wing, else the wing's first ship (seen in game:
+  `all|form|Alpha`), guard with no target → form, attack/disable/disarm/evade
   with no target → `mytarget`.
 - Whisper runs on the Iris Xe iGPU: OpenVINO GenAI `WhisperPipeline`,
   model `OpenVINO/whisper-base.en-fp16-ov` in `voice/models/` (fp16; the
@@ -262,6 +287,7 @@ each picked up and deleted within ~1–2 s). Log lines, verbatim:
 2. **Regex fast path**, for basic targeting commands only.
 3. **More commands:** just basic targeting commands, for the regex.
 4. **Audiovisual feedback** when a command is carried out or ignored.
+   Done 2026-12-12, works in game (see Formats).
 5. **`all` unit in Lua.** Built 2026-12-12 (see Formats); `ALL_WINGS` is
    gone. Voice side dry-run tested; needs an in-game test.
 

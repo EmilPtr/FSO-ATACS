@@ -36,8 +36,17 @@
 --      never read or run again.
 --   3. On the first poll of each mission, leftover files are deleted
 --      without being read.
---   Anything invalid does nothing in game: it is only logged
---   ("[voicecmd] ignored ...") and the file is still deleted.
+--   Anything invalid orders nothing: it is logged ("[voicecmd] ignored
+--   ...") and the file is still deleted.
+--
+-- FEEDBACK (like the comm menu):
+--   order given    : one ordered ship radios the menu's reply for that
+--                    order (built-in message, with voice)
+--   order refused  : one addressed ship radios "negative" (or "no target"
+--                    when the order needed the player's target and there
+--                    was none)
+--   nobody to answer (unknown unit, bad line): the general-fail beep
+--   targeting failed: the targeting keys' "target fail" beep
 
 -- dossier.txt    WRITTEN by the game on the first poll of each mission:
 --   every ship in the mission file (present or still to arrive), for the
@@ -58,7 +67,6 @@ local DOSSIER_TMP    = "dossier.tmp"
 local DATA_PATH      = "data"  -- cf path type: the data folder
 local CHECK_INTERVAL = 0.2     -- seconds of mission time between polls
 local PRIORITY       = 1.0     -- giveOrder uses a 0.0-2.0 scale
-local CONFIRM_ON_HUD = true    -- show a message when an order is given
 local DELETE_TRIES   = 10      -- delete attempts per poll before waiting for the next poll
 
 local nextCheck = 0
@@ -70,22 +78,26 @@ local dossierDone = false      -- dossier written (or tried) for this mission
 -- read again; it only gets deleted.
 local pendingDelete = {}
 
--- order word -> { constant, what the target must be }
+-- order word -> { constant, what the target must be, radio reply }
 --   "enemy"    : required, on a different team than the ordered ship
 --   "friendly" : required, on the same team as the ordered ship
 --   "any"      : required, any ship
 --   "form"     : optional, same team; empty = the player
 --   "none"     : must be empty
--- Anything that breaks these rules is invalid and does nothing.
+-- Anything that breaks these rules is invalid: nothing is ordered, and a
+-- wingman answers "negative" (see "radio replies").
+-- The replies are the ones the comm menu sends (FSO hudsquadmsg.cpp).
+-- guard's reply drops to "yes sir" when no enemies are present, like the
+-- menu's. evade and still have no menu reply of their own: "yes sir".
 local ORDERS = {
-  attack  = { ORDER_ATTACK,       "enemy"    },
-  disable = { ORDER_DISABLE,      "enemy"    },
-  disarm  = { ORDER_DISARM,       "enemy"    },
-  guard   = { ORDER_GUARD,        "friendly" },
-  evade   = { ORDER_EVADE,        "any"      },
-  form    = { ORDER_FORM_ON_WING, "form"     },
-  depart  = { ORDER_DEPART,       "none"     },
-  still   = { ORDER_STAY_STILL,   "none"     },
+  attack  = { ORDER_ATTACK,       "enemy",    BUILTIN_MESSAGE_ATTACK_TARGET  },
+  disable = { ORDER_DISABLE,      "enemy",    BUILTIN_MESSAGE_DISABLE_TARGET },
+  disarm  = { ORDER_DISARM,       "enemy",    BUILTIN_MESSAGE_DISARM_TARGET  },
+  guard   = { ORDER_GUARD,        "friendly", BUILTIN_MESSAGE_PROTECT_TARGET },
+  evade   = { ORDER_EVADE,        "any",      BUILTIN_MESSAGE_YESSIR         },
+  form    = { ORDER_FORM_ON_WING, "form",     BUILTIN_MESSAGE_FORM_ON_MY_WING },
+  depart  = { ORDER_DEPART,       "none",     BUILTIN_MESSAGE_WARP_OUT       },
+  still   = { ORDER_STAY_STILL,   "none",     BUILTIN_MESSAGE_YESSIR         },
 }
 
 ------------------------------------------------------------------------
@@ -146,6 +158,16 @@ local function scanMission()
     if not m.player and s:isPlayer() then m.player = s end
     addName(m.shipExact, m.shipLower, s)
   end
+  -- any hostile ship present (the comm menu's guard reply depends on it)
+  m.enemiesPresent = false
+  if m.player then
+    for _, s in ipairs(m.ships) do
+      if not s:isDying() and m.player.Team:attacks(s.Team) then
+        m.enemiesPresent = true
+        break
+      end
+    end
+  end
   for _, w in ipairs(validHandles(mn.Wings)) do
     addName(m.wingExact, m.wingLower, w)
   end
@@ -154,6 +176,56 @@ end
 
 local function findShip(m, name)
   return lookup(m.shipExact, m.shipLower, name)
+end
+
+------------------------------------------------------------------------
+-- radio replies and fail sounds
+------------------------------------------------------------------------
+-- Retail-style sounds.tbl entries are named by their number.
+-- Game sound 28 = TARGET_FAIL (the targeting keys' "nothing there" beep);
+-- interface sound 10 = GENERAL_FAIL. (FSO gamesnd.h)
+local SOUND_TARGET_FAIL = "28"
+local SOUND_ORDER_FAIL  = "10"
+
+local function failSound(which)
+  local ok, err = pcall(function()
+    if which == SOUND_TARGET_FAIL then
+      -- playGameSound takes the tbl NUMBER (matched by name), not a
+      -- soundentry, and raises an error popup if it's missing; getSoundentry
+      -- checks it silently first. (FSO audio.cpp; popup seen 2026-12-12)
+      local e = ad.getSoundentry(which)
+      if e and e:isValid() then
+        ad.playGameSound(tonumber(which))
+      else
+        log("fail sound: game sound " .. which .. " not found")
+      end
+    else
+      ad.playInterfaceSoundByName(which)
+    end
+  end)
+  if not ok then log("fail sound error: " .. tostring(err)) end
+end
+
+-- One built-in radio message from one of these ships, picked at random
+-- among those that may speak, like the comm menu does for a wing.
+-- Returns false if nobody could send it.
+local function radio(ships, msgType, subject)
+  local speakers = {}
+  for _, s in ipairs(ships) do
+    if s:isValid() and not s:isDying() then
+      local okFlag, silent = pcall(s.getFlag, s, "no-builtin-messages")
+      if not (okFlag and silent) then speakers[#speakers + 1] = s end
+    end
+  end
+  if #speakers == 0 then return false end
+  local speaker = speakers[math.random(#speakers)]
+  -- "No subject" must be an INVALID ship handle, not nil: nil fails FSO's
+  -- argument check with an error popup (seen in game, 2026-12-12), even
+  -- inside pcall. The engine treats an invalid handle as no subject.
+  if not (subject and subject:isValid()) then subject = mn.Ships["<voicecmd no subject>"] end
+  local ok, sent = pcall(mn.sendBuiltinMessage, speaker, subject, msgType)
+  if not ok then log("radio error: " .. tostring(sent)) return false end
+  return sent == true
 end
 
 ------------------------------------------------------------------------
@@ -262,74 +334,105 @@ local function orderShip(ship, order, target)
   return true
 end
 
--- Checks the whole command first. Returns nil and a reason (do nothing) if
--- anything about it is invalid; otherwise the order, target and ships.
+-- Checks the whole command first. Returns the plan (order, target, ships,
+-- reply), or nil, the reason, and if anyone was addressed, the ships that
+-- should answer and the refusal to answer with.
 local function planCommand(m, unitName, verb, targetName)
-  local spec = ORDERS[verb]
-  if not spec then return nil, "unknown order '" .. verb .. "'" end
-  local order, rule = spec[1], spec[2]
-
   local player = m.player
   if not player then return nil, "no player ship" end
+
+  -- ships being ordered: ones the player may command
+  local addressed = {}
+  local units, isAll = resolveUnits(m, unitName)
+  for _, s in ipairs(units) do
+    if isCommandable(s, player, isAll) then addressed[#addressed + 1] = s end
+  end
+  if #addressed == 0 then return nil, "no orderable ship or wing named '" .. unitName .. "'" end
+
+  local function refuse(why, reply)
+    return nil, why, addressed, reply or BUILTIN_MESSAGE_NOSIR
+  end
+
+  local spec = ORDERS[verb]
+  if not spec then return refuse("unknown order '" .. verb .. "'") end
+  local order, rule, reply = spec[1], spec[2], spec[3]
 
   -- target
   local target = nil
   if targetName ~= "" then
-    if rule == "none" then return nil, verb .. " takes no target" end
+    if rule == "none" then return refuse(verb .. " takes no target") end
     target = resolveTarget(m, targetName)
-    if not target then return nil, "no ship named '" .. targetName .. "'" end
+    if not target then
+      if targetName:lower() == "mytarget" then
+        return refuse("no ship targeted", BUILTIN_MESSAGE_NO_TARGET)
+      end
+      return refuse("no ship named '" .. targetName .. "'")
+    end
   elseif rule == "form" then
     target = player
   elseif rule ~= "none" then
-    return nil, verb .. " needs a target"
+    return refuse(verb .. " needs a target", BUILTIN_MESSAGE_NO_TARGET)
   end
 
-  -- ships being ordered: ones the player may command, not the target itself
+  -- a ship is never ordered to act on itself
   local ships = {}
-  local units, isAll = resolveUnits(m, unitName)
-  for _, s in ipairs(units) do
-    if isCommandable(s, player, isAll) and not (target and s.Name == target.Name) then
-      ships[#ships + 1] = s
-    end
+  for _, s in ipairs(addressed) do
+    if not (target and s.Name == target.Name) then ships[#ships + 1] = s end
   end
-  if #ships == 0 then return nil, "no orderable ship or wing named '" .. unitName .. "'" end
+  if #ships == 0 then return refuse("can't " .. verb .. " itself") end
 
   -- target must make sense for the order
   if target then
     local friendly = sameTeam(target, ships[1])
     if rule == "enemy" and friendly then
-      return nil, "won't " .. verb .. " friendly " .. target.Name
+      return refuse("won't " .. verb .. " friendly " .. target.Name)
     end
     if (rule == "friendly" or rule == "form") and not friendly then
-      return nil, "can't " .. verb .. " hostile " .. target.Name
+      return refuse("can't " .. verb .. " hostile " .. target.Name)
     end
   end
 
-  return { order = order, target = target, ships = ships }
+  if verb == "guard" and not m.enemiesPresent then reply = BUILTIN_MESSAGE_YESSIR end
+  return { order = order, target = target, ships = ships, reply = reply }
 end
 
 local function runCommand(m, line)
   local unitName, verb, targetName = line:match("^([^|]+)|([^|]+)|?(.*)$")
   if not unitName then
     log("ignored '" .. line .. "': not unit|order|target")
+    failSound(SOUND_ORDER_FAIL)
     return
   end
   unitName, verb, targetName = trim(unitName), trim(verb):lower(), trim(targetName)
 
-  local plan, why = planCommand(m, unitName, verb, targetName)
+  local plan, why, addressed, refusal = planCommand(m, unitName, verb, targetName)
   if not plan then
     log("ignored '" .. line .. "': " .. why)
+    -- a wingman says no; if nobody was addressed, just the fail beep
+    if not (addressed and radio(addressed, refusal, nil)) then failSound(SOUND_ORDER_FAIL) end
     return
   end
 
-  local given = 0
+  local given, accepted = 0, {}
   for _, ship in ipairs(plan.ships) do
-    if orderShip(ship, plan.order, plan.target) then given = given + 1 end
+    if orderShip(ship, plan.order, plan.target) then
+      given = given + 1
+      accepted[#accepted + 1] = ship
+    end
   end
 
   local desc = unitName .. ": " .. verb .. (plan.target and (" " .. plan.target.Name) or "")
   log(desc .. " (" .. given .. "/" .. #plan.ships .. " ship(s))")
-  if CONFIRM_ON_HUD and given > 0 then mn.sendPlainMessage(desc) end
+
+  -- one reply for the whole unit, like the comm menu. The subject is the
+  -- order's target, except the player (form on me).
+  local subject = plan.target
+  if subject and subject:isPlayer() then subject = nil end
+  if given > 0 then
+    if not radio(accepted, plan.reply, subject) then mn.sendPlainMessage(desc) end
+  elseif not radio(plan.ships, BUILTIN_MESSAGE_NOSIR, nil) then
+    failSound(SOUND_ORDER_FAIL)
+  end
 end
 
 -- Every line is run on its own; an error in one doesn't stop the others.
@@ -351,9 +454,13 @@ local function runTargetLines(lines)
   local player = m.player
   if not player then log("ignored target '" .. name .. "': no player ship") return end
   local ship = findShip(m, name)
-  if not ship then log("ignored target '" .. name .. "': no ship by that name") return end
+  if not ship then
+    log("ignored target '" .. name .. "': no ship by that name")
+    failSound(SOUND_TARGET_FAIL) return
+  end
   if not isTargetable(ship, player) then
-    log("ignored target '" .. name .. "': " .. ship.Name .. " is not targetable") return
+    log("ignored target '" .. name .. "': " .. ship.Name .. " is not targetable")
+    failSound(SOUND_TARGET_FAIL) return
   end
 
   -- Plain assignment is what works in game (proven 2026-12-11). Changing
@@ -383,6 +490,7 @@ local function runTargetLines(lines)
     log("targeted " .. ship.Name)
   else
     log("ignored target '" .. name .. "': engine refused to target " .. ship.Name)
+    failSound(SOUND_TARGET_FAIL)
   end
 end
 
