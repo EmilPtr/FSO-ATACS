@@ -37,8 +37,22 @@
 --   Anything invalid does nothing in game: it is only logged
 --   ("[voicecmd] ignored ...") and the file is still deleted.
 
+-- dossier.txt    WRITTEN by the game on the first poll of each mission:
+--   every ship in the mission file (present or still to arrive), for the
+--   voice side's model and Whisper hint. Written as dossier.tmp, then
+--   renamed. The game never reads it; the voice side never deletes it.
+--   mission|<mission filename>
+--   player|<player ship name>
+--   wing|<name>|<display name>|<friendly/hostile/neutral>
+--   ship|<name>|<display name>|<wing or empty>|<relation>|<type>|<class>
+--   end
+--   Relation is from the player's point of view (IFF). Later waves of a
+--   wing get their own ship lines ("Gamma 5" ...), copied from wave 1.
+
 local COMMAND_FILE   = "commands.txt"
 local TARGET_FILE    = "targeting.txt"
+local DOSSIER_FILE   = "dossier.txt"
+local DOSSIER_TMP    = "dossier.tmp"
 local DATA_PATH      = "data"  -- cf path type: the data folder
 local CHECK_INTERVAL = 0.2     -- seconds of mission time between polls
 local PRIORITY       = 1.0     -- giveOrder uses a 0.0-2.0 scale
@@ -47,6 +61,7 @@ local DELETE_TRIES   = 10      -- delete attempts per poll before waiting for th
 
 local nextCheck = 0
 local primed    = false        -- false until the first poll of a mission is done
+local dossierDone = false      -- dossier written (or tried) for this mission
 
 -- file name -> number of polls that failed to delete it.
 -- A file in here has been handled (run or discarded) and must never be
@@ -426,11 +441,91 @@ local function pollFile(name, run)
 end
 
 ------------------------------------------------------------------------
+-- ship dossier (see the format at the top)
+------------------------------------------------------------------------
+local function relationTo(team, playerTeam)
+  if team.Name == playerTeam.Name then return "friendly" end
+  if playerTeam:attacks(team) then return "hostile" end
+  return "neutral"
+end
+
+-- "|" and line breaks would break the line format
+local function field(s)
+  return (tostring(s or ""):gsub("[|\r\n]", " "))
+end
+
+local function writeDossier()
+  local player = scanMission().player
+  if not player then log("dossier not written: no player ship") return end
+  local pTeam = player.Team
+
+  local lines = {
+    "mission|" .. field(mn.getMissionFilename()),
+    "player|" .. field(player.Name),
+  }
+  local wingsSeen = {}   -- wing name -> true
+  local shipsSeen = {}   -- ship name -> true
+  local nShips = 0
+
+  local function addShip(name, display, wingName, rel, cls)
+    if shipsSeen[name] then return end
+    shipsSeen[name] = true
+    nShips = nShips + 1
+    local ctype, cname = "", ""
+    if cls and cls:isValid() then ctype, cname = cls.TypeString, cls.Name end
+    lines[#lines + 1] = table.concat({ "ship", field(name), field(display),
+      field(wingName), rel, field(ctype), field(cname) }, "|")
+  end
+
+  for _, po in ipairs(validHandles(mn.ParsedShips)) do
+    local rel = relationTo(po.Team, pTeam)
+    local wing = po:getWing()
+    local wingName = ""
+    if wing and wing:isValid() then
+      wingName = wing.Name
+      if not wingsSeen[wingName] then
+        wingsSeen[wingName] = true
+        lines[#lines + 1] = table.concat({ "wing", field(wingName),
+          field(wing.DisplayName), rel }, "|")
+      end
+    end
+    addShip(po.Name, po.DisplayName, wingName, rel, po.ShipClass)
+
+    -- later waves are named on from wave 1: a 4-ship wing's wave 2 is
+    -- "<wing> 5".."<wing> 8". Only for ships named "<wing> <n>".
+    local n = tonumber(po.Name:match("^" .. wingName:gsub("%p", "%%%0") .. " (%d+)$") or "")
+    if wingName ~= "" and n and (wing.NumWaves or 1) > 1 then
+      local size = wing.WaveCount or 0
+      for wave = 2, wing.NumWaves do
+        addShip(wingName .. " " .. (n + (wave - 1) * size), "", wingName, rel, po.ShipClass)
+      end
+    end
+  end
+  lines[#lines + 1] = "end"
+
+  -- write the .tmp, then swap it in (rename can't replace an existing file)
+  local f = cf.openFile(DOSSIER_TMP, "w", DATA_PATH)
+  if not (f and f:isValid()) then log("dossier not written: can't open " .. DOSSIER_TMP) return end
+  f:write(table.concat(lines, "\n") .. "\n")
+  f:close()
+  cf.deleteFile(DOSSIER_FILE, DATA_PATH)
+  if not cf.renameFile(DOSSIER_TMP, DOSSIER_FILE, DATA_PATH) then
+    log("dossier: rename failed, wrote " .. DOSSIER_FILE .. " directly")
+    f = cf.openFile(DOSSIER_FILE, "w", DATA_PATH)
+    if not (f and f:isValid()) then log("dossier not written: can't open " .. DOSSIER_FILE) return end
+    f:write(table.concat(lines, "\n") .. "\n")
+    f:close()
+  end
+  log("dossier: " .. nShips .. " ship(s) written for " .. mn.getMissionFilename())
+end
+
+------------------------------------------------------------------------
 -- hooks
 ------------------------------------------------------------------------
 engine.addHook("On Mission Start", function()
   nextCheck = 0
   primed    = false
+  dossierDone = false
   -- pendingDelete is kept: a file left over from last mission still gets deleted
 end)
 
@@ -439,6 +534,13 @@ engine.addHook("On Frame", function()
   local t = mn.getMissionTime()
   if t < nextCheck then return end
   nextCheck = t + CHECK_INTERVAL
+
+  -- once per mission; a failure is logged and not retried
+  if not dossierDone then
+    dossierDone = true
+    local ok, err = pcall(writeDossier)
+    if not ok then log("dossier error: " .. tostring(err)) end
+  end
 
   -- targeting first, so "target X" + "attack mytarget" in one poll works
   local okTarget, errTarget = pcall(pollFile, TARGET_FILE, runTargetLines)

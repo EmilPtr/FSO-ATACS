@@ -23,6 +23,7 @@ import numpy as np
 import requests
 
 import config
+import dossier
 from prompt import EXAMPLES, ORDERS, SYSTEM_PROMPT
 
 COMMAND_BASE = "commands"
@@ -36,25 +37,39 @@ def log(msg):
 # ---------------------------------------------------------------------
 # text -> commands (Ollama)
 # ---------------------------------------------------------------------
-# System preamble + example turns: identical in every request, so Ollama
-# keeps them cached and only the new transcript has to be processed.
-FEW_SHOT = [{"role": "system", "content": SYSTEM_PROMPT}]
-for _said, _reply in EXAMPLES:
-    FEW_SHOT += [{"role": "user", "content": _said},
-                 {"role": "assistant", "content": _reply}]
+# The mission's ships (see dossier.py). None until the game has written one.
+DOSSIER = dossier.Watcher()
 
 
-def ask_model(text):
+def build_messages(text):
+    """System preamble + example turns + this transcript. With
+    DOSSIER_IN "system" the prefix is the same for every command of a
+    mission, so Ollama keeps it cached and only the transcript is new."""
+    d = DOSSIER.current
+    system = SYSTEM_PROMPT
+    if d and config.DOSSIER_IN == "system":
+        system += "\n\n" + dossier.prompt_block(d)
+    messages = [{"role": "system", "content": system}]
+    for said, reply in EXAMPLES:
+        messages += [{"role": "user", "content": said},
+                     {"role": "assistant", "content": reply}]
+    if d and config.DOSSIER_IN == "call":
+        text = dossier.prompt_block(d) + "\n\nRadio call: " + text
+    messages.append({"role": "user", "content": text})
+    return messages
+
+
+def ask_model(text, num_predict=80):
     """One standalone request: preamble + this transcript only, no history.
     Returns the model's raw reply: lines like "O Alpha|form|" / "T Arjuna 2"."""
     resp = requests.post(config.OLLAMA_URL, json={
         "model": config.OLLAMA_MODEL,
-        "messages": FEW_SHOT + [{"role": "user", "content": text}],
+        "messages": build_messages(text),
         "stream": False,
         "keep_alive": config.OLLAMA_KEEP_ALIVE,
         # num_predict: a cap in case the model rambles; 4 commands fit easily.
         # A blank line means it has started something that isn't a command.
-        "options": {"temperature": 0, "num_predict": 80, "stop": ["\n\n"]},
+        "options": {"temperature": 0, "num_predict": num_predict, "stop": ["\n\n"]},
     }, timeout=60)
     resp.raise_for_status()
     return resp.json()["message"]["content"]
@@ -70,6 +85,8 @@ def parse_reply(reply):
         line = line.strip().strip("`\"'").strip()
         kind, _, rest = line.partition(" ")
         kind = kind.rstrip(":").upper()
+        if kind == "T" and rest.count("|") >= 1:
+            kind = "O"            # "T Beta|disarm|X": an order with the wrong letter
         if kind == "T" and rest.strip():
             commands.append(("T", rest.strip()))
         elif kind == "O" and "|" in rest:
@@ -79,11 +96,25 @@ def parse_reply(reply):
 
 
 def warm_up_model():
-    """Load the model into memory now so the first command isn't slow."""
-    requests.post(config.OLLAMA_URL, json={
-        "model": config.OLLAMA_MODEL, "messages": [],
-        "keep_alive": config.OLLAMA_KEEP_ALIVE,
-    }, timeout=120).raise_for_status()
+    """Load the model and have it read the preamble (with this mission's
+    dossier) now, so the first real command finds it cached."""
+    ask_model("Um, never mind.", num_predict=1)
+
+
+def check_dossier(warm=True):
+    """Load a new dossier.txt if the game wrote one, and re-cache the prompt."""
+    if not DOSSIER.check():
+        return
+    d = DOSSIER.current
+    log(f"dossier: {d.mission}, {len(d.ships)} ship(s), "
+        f"your wings: {', '.join(d.my_wings) or 'none'}")
+    if warm:
+        t0 = time.monotonic()
+        try:
+            warm_up_model()
+            log(f"  model re-cached for this mission ({time.monotonic() - t0:.1f}s)")
+        except Exception as e:
+            log(f"  !! model warm-up failed: {e}")
 
 
 NUMBER_WORDS = {
@@ -124,6 +155,10 @@ def normalize_transcript(text):
     pattern = r"\b(%s)[\s,-]+(%s)\b" % ("|".join(GREEK), "|".join(NUMBER_WORDS))
     text = re.sub(pattern, lambda m: m.group(1).capitalize() + " "
                   + NUMBER_WORDS[m.group(2).lower()], text, flags=re.I)
+    # a misheard wing name opening the call: "better, disarm X" -> "Beta, ..."
+    # (with a dossier the model otherwise reads "better ..." as a target command)
+    text = re.sub(r"^\s*(%s)\b" % "|".join(WING_FIXES),
+                  lambda m: WING_FIXES[m.group(1).lower()], text, flags=re.I)
     # "cover me" / "protect me": the only way to guard the player is to form
     # on them; say so outright, the 1.5B model turns it into "guard mytarget"
     return re.sub(r"\b(cover|protect|guard|escort|defend|watch over|stay with)\s+me\b",
@@ -155,9 +190,12 @@ def to_handoff(commands):
     """Parsed commands -> (command lines, target name or None). Drops anything
     malformed; the game checks the rest (names, teams, target rules)."""
     order_lines, target_name = [], None
+    d = DOSSIER.current
+    unit_names = dossier.unit_names(d) if d else {}
+    target_names = dossier.target_names(d) if d else {}
     for c in commands:
         if c[0] == "T":
-            target = clean_name(c[1])
+            target = dossier.snap(clean_name(c[1]), target_names)
             if target and target.lower() not in MYTARGET_WORDS:
                 target_name = target          # last one wins, like the game
             continue
@@ -179,6 +217,9 @@ def to_handoff(commands):
             order = "form"                    # "cover me": guarding the player = form on them
         if order in ("attack", "disable", "disarm", "evade") and not target:
             target = "mytarget"               # "Alpha, attack!" means the player's target
+        if target != "mytarget":
+            target = dossier.snap(target, target_names)
+        unit = dossier.snap(unit, unit_names)
 
         units = config.ALL_WINGS if unit.lower() in ("all", "everyone") else [unit]
         for u in units:
@@ -267,7 +308,8 @@ class OpenVinoWhisper:
         self.cfg.return_timestamps = False
         self.cfg.initial_prompt = WHISPER_HINT   # without it: "Arjuna two" -> "our Juna too"
 
-    def transcribe(self, audio):
+    def transcribe(self, audio, hint=WHISPER_HINT):
+        self.cfg.initial_prompt = hint
         return str(self.pipe.generate(audio.tolist(), self.cfg)).strip()
 
 
@@ -280,7 +322,9 @@ def load_whisper():
 
 
 def transcribe(model, audio):
-    return model.transcribe(audio)
+    d = DOSSIER.current
+    hint = dossier.whisper_hint(d, WHISPER_HINT) if d else WHISPER_HINT
+    return model.transcribe(audio, hint)
 
 
 # ---------------------------------------------------------------------
@@ -322,12 +366,20 @@ def run_push_to_talk(dry_run):
     log("loading Whisper base.en ...")
     whisper = load_whisper()
     log(f"loading {config.OLLAMA_MODEL} ...")
+    check_dossier(warm=False)     # the last mission's, if any, until the game writes a new one
     try:
         warm_up_model()
     except Exception as e:
         log(f"  !! Ollama not reachable ({e}); is it running?")
     if not os.path.isdir(config.HANDOFF_DIR) and not dry_run:
         log(f"  !! handoff folder missing: {config.HANDOFF_DIR}")
+
+    def dossier_poller():
+        while True:
+            time.sleep(config.DOSSIER_POLL_S)
+            check_dossier()
+
+    threading.Thread(target=dossier_poller, daemon=True).start()
 
     rec = Recorder()
     jobs = queue.Queue()
@@ -385,6 +437,7 @@ def main():
     args = ap.parse_args()
 
     if args.text:
+        check_dossier(warm=False)
         for t in args.text:
             log(f'text: "{t}"')
             handle_text(t, args.dry_run)

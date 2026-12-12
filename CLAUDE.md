@@ -71,6 +71,13 @@ left off `-mod`. The package must be saved in mod.json for this to work.
   or a wing. Target is a ship name, `mytarget`, or empty. Several lines are
   allowed, for example one sentence that holds two orders.
 - `targeting.txt`: a ship name. If there are several lines, the last wins.
+- `dossier.txt`: written BY THE GAME on the first poll of each mission
+  (`.tmp`, then `cf.renameFile`; written directly if the rename fails).
+  Every parsed ship (present or still to arrive) as
+  `ship|name|display|wing|relation|type|class`, plus `mission|`, `player|`,
+  `wing|name|display|relation` lines, ending with `end`. Relation is
+  friendly/hostile/neutral via the player's IFF. Later waves get generated
+  names (`<wing> n+WaveCount` ...). The voice side never deletes it.
 - Orders: attack, disable, disarm (enemy target); guard (friendly target);
   evade (any target); form (optional friendly target, defaults to the
   player); depart, still (no target).
@@ -195,8 +202,20 @@ pinned in `voice/requirements.txt`). Run `voice\run.bat`, or
   skips the model for simple phrases ("target X", "<wing> attack my
   target", "<wing> form on my wing") and only calls the model for anything
   else. Would save ~0.8 s on those phrases. Come back to it later.
-- Ship names: the model writes what it hears (Title Case). No mission
-  dossier yet, so a misheard name is only "ignored" by the game.
+- Ship dossier (`voice/dossier.py`, 2026-12-12): ptt.py checks
+  `dossier.txt` every 1 s and, on a new one, re-caches the model prompt in
+  the background (~4.8 s, once per mission). Used three ways: the ship
+  list in the prompt, the mission's names added to the Whisper hint, and
+  snapping heard names to real ones after the model (same digits required,
+  letters >= 0.7 alike; also maps HUD display names to internal names).
+  `config.DOSSIER_IN` picks the placement. Measured on 15 phrases with a
+  hand-made sm1-08a-style dossier: no dossier 8/15; `"call"` (list before
+  each transcript) 10/15, 0.54 s; `"system"` (in the preamble) 15/15,
+  0.60 s. **Default and choice: `"system"`.** Two fixes it needed: a
+  misheard wing name opening the call ("better, ...") is fixed before the
+  model, and a `T` line containing `|` is parsed as an `O` line.
+  Works in game (user, 2026-12-12). Later-wave names weren't checked
+  specifically.
 
 ## Status (end of session 2026-12-11)
 
@@ -236,9 +255,7 @@ each picked up and deleted within ~1–2 s). Log lines, verbatim:
 
 ## Action items (set by the user 2026-12-11; on hold until they say go)
 
-1. **Ship dossier.** On mission start, write out every ship that will be
-   involved in the mission, and make it part of the model's prompt or
-   preamble (which one is decided later).
+1. **Ship dossier.** Done 2026-12-12, works in game (see Voice side).
 2. **Regex fast path**, for basic targeting commands only.
 3. **More commands:** just basic targeting commands, for the regex.
 4. **Audiovisual feedback** when a command is carried out or ignored.
@@ -253,6 +270,7 @@ version for plain FS2.
 
 ## Untested
 
+- later-wave ship names in the dossier
 - the `set-player-target` SEXP fallback (never needed so far)
 - "none"-rule orders (depart, still): skipped by choice
 - the `"On Mission Start"` hook name (polling has worked across missions,
