@@ -219,11 +219,11 @@ def to_handoff(commands):
             target = "mytarget"               # "Alpha, attack!" means the player's target
         if target != "mytarget":
             target = dossier.snap(target, target_names)
-        unit = dossier.snap(unit, unit_names)
-
-        units = config.ALL_WINGS if unit.lower() in ("all", "everyone") else [unit]
-        for u in units:
-            order_lines.append(f"{u}|{order}|{target}")
+        if unit.lower() in ("all", "everyone"):
+            unit = "all"     # the game orders every fighter/bomber it can
+        else:
+            unit = dossier.snap(unit, unit_names)
+        order_lines.append(f"{unit}|{order}|{target}")
     return order_lines, target_name
 
 

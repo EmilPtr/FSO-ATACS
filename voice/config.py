@@ -17,10 +17,6 @@ HANDOFF_DIR = os.path.join(
 # (game closed, paused in a menu, ...), the new command is dropped.
 WAIT_FOR_GAME_S = 5.0
 
-# Wings that "all ships" / "everyone" expands to. Wings that aren't in the
-# current mission are just logged as ignored by the game.
-ALL_WINGS = ["Alpha", "Beta", "Gamma", "Delta"]
-
 # Speech to text: Whisper base.en, fp16 (not quantized), on the Iris Xe
 # iGPU via OpenVINO. ~0.32 s per 2-3 s clip. The first start ever compiles
 # GPU kernels (~50 s); they're cached in OV_CACHE_DIR, so later starts take

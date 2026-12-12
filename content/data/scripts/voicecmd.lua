@@ -6,7 +6,9 @@
 -- That's the only folder cf.deleteFile can delete from. See CLAUDE.md.
 --
 -- commands.txt   one order per line:  unit|order|target
---   unit   : ship ("Alpha 2") or wing ("Alpha")
+--   unit   : ship ("Alpha 2"), wing ("Alpha"), or "all" (every fighter
+--            and bomber the player can order, like the comm menu's
+--            "All Fighters"; only if no ship or wing is named "all")
 --   order  : one of the keys in ORDERS below
 --   target : ship name, "mytarget" (player's current target), or empty
 --   e.g.   Alpha|attack|mytarget
@@ -157,10 +159,22 @@ end
 ------------------------------------------------------------------------
 -- rules
 ------------------------------------------------------------------------
--- "Alpha 2" -> { ship }, "Alpha" -> every present ship in the wing
+-- Fighter or bomber, by the ship type from objecttypes.tbl
+local function isFighterBomber(ship)
+  local cls = ship.Class
+  if not (cls and cls:isValid()) then return false end
+  local t = cls.Type
+  if not (t and t:isValid()) then return false end
+  local n = t.Name:lower()
+  return n:find("fighter", 1, true) ~= nil or n:find("bomber", 1, true) ~= nil
+end
+
+-- "Alpha 2" -> { ship }, "Alpha" -> every present ship in the wing,
+-- "all" -> every fighter/bomber in the mission (filtered later, like the
+-- comm menu's "All Fighters"). The second result is true for "all".
 local function resolveUnits(m, name)
   local ship = findShip(m, name)
-  if ship then return { ship } end
+  if ship then return { ship }, false end
 
   local units = {}
   local wing = lookup(m.wingExact, m.wingLower, name)
@@ -169,16 +183,27 @@ local function resolveUnits(m, name)
       local s = wing[i]
       if s and s:isValid() then units[#units + 1] = s end
     end
+    return units, false
   end
-  return units
+
+  if name:lower() == "all" then
+    for _, s in ipairs(m.ships) do
+      if isFighterBomber(s) then units[#units + 1] = s end
+    end
+    return units, true
+  end
+  return units, false
 end
 
 -- Same rules as the comm menu, as far as Lua can see them: on the player's
--- team, not the player, and a member of a wing. (The mission's per-ship
--- "accepted orders" setting isn't exposed to Lua; see CLAUDE.md.)
-local function isCommandable(ship, player)
+-- team, not the player, and a member of a wing (for "all": any fighter or
+-- bomber, wing or not, as resolveUnits already picked those). The
+-- mission's per-ship "accepted orders" setting isn't exposed to Lua; see
+-- CLAUDE.md.
+local function isCommandable(ship, player, isAll)
   if ship:isPlayer() then return false end
   if not sameTeam(ship, player) then return false end
+  if isAll then return true end
   local wing = ship:getWing()
   return wing ~= nil and wing:isValid()
 end
@@ -261,8 +286,9 @@ local function planCommand(m, unitName, verb, targetName)
 
   -- ships being ordered: ones the player may command, not the target itself
   local ships = {}
-  for _, s in ipairs(resolveUnits(m, unitName)) do
-    if isCommandable(s, player) and not (target and s.Name == target.Name) then
+  local units, isAll = resolveUnits(m, unitName)
+  for _, s in ipairs(units) do
+    if isCommandable(s, player, isAll) and not (target and s.Name == target.Name) then
       ships[#ships + 1] = s
     end
   end

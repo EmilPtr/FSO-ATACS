@@ -67,8 +67,11 @@ left off `-mod`. The package must be saved in mod.json for this to work.
 
 ## Formats
 
-- `commands.txt`: one command per line, `unit|order|target`. Unit is a ship
-  or a wing. Target is a ship name, `mytarget`, or empty. Several lines are
+- `commands.txt`: one command per line, `unit|order|target`. Unit is a ship,
+  a wing, or `all`: every fighter/bomber (ship type name contains
+  "fighter" or "bomber") on the player's team except the player, in a wing
+  or not, like the comm menu's "All Fighters". `all` is only used if no
+  ship or wing has that name. Target is a ship name, `mytarget`, or empty. Several lines are
   allowed, for example one sentence that holds two orders.
 - `targeting.txt`: a ship name. If there are several lines, the last wins.
 - `dossier.txt`: written BY THE GAME on the first poll of each mission
@@ -131,7 +134,7 @@ pinned in `voice/requirements.txt`). Run `voice\run.bat`, or
 `voice\.venv\Scripts\python voice\ptt.py [--text "..."] [--dry-run]`.
 
 - `config.py`: PTT key (default `caps lock`), handoff folder, Whisper and
-  Ollama settings, `ALL_WINGS`.
+  Ollama settings, dossier placement.
 - `prompt.py`: the long system preamble plus ~23 few-shot examples, sent
   as user/assistant turns of the SAME request (the user asked for no memory
   between requests; every request sends exactly these turns, then the new
@@ -151,8 +154,8 @@ pinned in `voice/requirements.txt`). Run `voice\run.bat`, or
   after it, two commands run together on one line are split, extra `|`
   fields dropped, order synonyms mapped (escort → guard, ...), unit
   suffixes (wing/squad/...) stripped, misheard wing names fixed (better →
-  Beta, gamer → Gamma), "on me" targets emptied, `all` → one line per
-  `ALL_WINGS`, guard with no target → form, attack/disable/disarm/evade
+  Beta, gamer → Gamma), "on me" targets emptied, "all"/"everyone" → one
+  `all` line (the game expands it), guard with no target → form, attack/disable/disarm/evade
   with no target → `mytarget`.
 - Whisper runs on the Iris Xe iGPU: OpenVINO GenAI `WhisperPipeline`,
   model `OpenVINO/whisper-base.en-fp16-ov` in `voice/models/` (fp16; the
@@ -259,10 +262,8 @@ each picked up and deleted within ~1–2 s). Log lines, verbatim:
 2. **Regex fast path**, for basic targeting commands only.
 3. **More commands:** just basic targeting commands, for the regex.
 4. **Audiovisual feedback** when a command is carried out or ignored.
-5. **`all` unit in Lua**, like the comm menu's "All Fighters" (the engine
-   just loops over ships: player's team, fighter/bomber, not the player).
-   The Lua API has no send-to-all call, so loop and `giveOrder` each ship.
-   It replaces the hardcoded `ALL_WINGS` expansion in `ptt.py`.
+5. **`all` unit in Lua.** Built 2026-12-12 (see Formats); `ALL_WINGS` is
+   gone. Voice side dry-run tested; needs an in-game test.
 
 Decided, don't revisit: depart/still won't be tested (the user is confident
 they work). The handoff path stays hardcoded; the user will make a separate
