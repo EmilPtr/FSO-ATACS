@@ -478,17 +478,24 @@ for _, k in ipairs({
 local keyQueue    = {}   -- key names waiting to be pressed, oldest first
 local lastPressAt = -1   -- mission time of the last press or release
 local keyHeld     = false
+local weSetMode   = false  -- we switched the game to ADDITIVE for this press
 
 -- Script key presses only count in ADDITIVE (or OVERRIDE) button mode; the
--- engine ORs them into the player's keys (FSO keycontrol.cpp). Another
--- script's OVERRIDE mode is left alone.
--- FSO 26.2.0 does NOT release a script key after a frame (newer FSO does):
--- it stays held and fires every frame ("3 million times a second" with
--- beeps, seen in game 2026-12-12). So the script releases it itself.
+-- engine ORs them into the player's keys (FSO keycontrol.cpp).
+-- FSO 26.2.0 ADDITIVE mode is a trap (release_26_2_0 source): after the
+-- merge it copies ALL the player's keys of that frame back into the script
+-- buffer (lua_bi = bi), which is merged again next frame, and so on. So
+-- any key stays "held" forever: the script's own key (nonstop target
+-- beeps) and the PLAYER's next key (weapon cycling / dual fire hundreds of
+-- times a second; both seen in game 2026-12-12). Newer FSO clears it.
+-- So ADDITIVE is on for exactly ONE frame per press: set it, press, and on
+-- the next frame clear the buffer and go back to NORMAL (see releaseKeys).
+-- If another script had already set ADDITIVE or OVERRIDE, it's left alone.
 local function pressKey(name)
   local mode = ba.setButtonControlMode()   -- no argument: just reads it
   if mode ~= "ADDITIVE" and mode ~= "OVERRIDE" then
     ba.setButtonControlMode(BUTTON_CONTROL_LUA_ADDITIVE)
+    weSetMode = true
     ba.getControlInfo():clearLuaButtonInfo()   -- drop stale bits from NORMAL mode
   end
   -- DOT call, not colon: FSO's useButtonControl reads (number, string)
@@ -499,7 +506,11 @@ local function pressKey(name)
 end
 
 local function releaseKeys()
-  local ok, err = pcall(function() ba.getControlInfo():clearLuaButtonInfo() end)
+  local ok, err = pcall(function()
+    ba.getControlInfo():clearLuaButtonInfo()
+    if weSetMode then ba.setButtonControlMode(BUTTON_CONTROL_NORMAL) end
+  end)
+  weSetMode = false
   if not ok then log("key release error: " .. tostring(err)) end
 end
 

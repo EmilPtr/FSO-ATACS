@@ -1,10 +1,10 @@
 """Settings for the push-to-talk voice driver. Edit these, then restart ptt.py."""
 import os
 
-# Push-to-talk keys, as the `keyboard` library names them: "caps lock",
-# "space", "right ctrl", "f13", "x", "num 0", ... Hold any of them to talk,
-# release to send. Space is unbound in the game's controls for this.
-PTT_KEYS = ["caps lock", "space"]
+# Push-to-talk keys, as the `keyboard` library names them: "space",
+# "caps lock", "right ctrl", "f13", "x", "num 0", ... Hold any of them to
+# talk, release to send. Space is unbound in the game's controls for this.
+PTT_KEYS = ["space"]
 
 # FSO's write folder for the LAUNCHED mod. It's the only folder the game
 # script can delete from (see CLAUDE.md). Change it if you launch a

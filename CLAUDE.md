@@ -88,10 +88,16 @@ left off `-mod`. The package must be saved in mod.json for this to work.
   popup (seen in game). `clearLuaButtonInfo` takes no arguments, so `:` is
   harmless there. The engine ORs it into
   the player's keys and runs the same code as a real key press, including
-  its own fail beep. FSO 26.2.0 does NOT release a script key (newer FSO
-  master does): it fired every frame, nonstop beeping, in game. So the
-  script releases it itself (`clearLuaButtonInfo`) on the next frame of
-  mission time, then presses the next queued key a frame later. Note the engine's typo:
+  its own fail beep. **FSO 26.2.0 ADDITIVE mode is a trap**
+  (read in the release_26_2_0 source): after merging, it copies ALL of the
+  player's keys of that frame back into the script buffer (`lua_bi = bi`),
+  which is merged again the next frame, forever. In game this gave nonstop
+  target beeps (the script's key) and, worse, the PLAYER's next keys stuck
+  on (weapon cycling + dual fire hundreds of times a second). Newer FSO
+  master clears the buffer instead. So ADDITIVE is on for exactly ONE frame
+  per press: switch to ADDITIVE, press; next frame of mission time
+  `clearLuaButtonInfo()` and back to `BUTTON_CONTROL_NORMAL`; the next
+  queued key a frame after that. Never leave ADDITIVE on. Note the engine's typo:
   `TARGET_LAST_TRANMISSION_SENDER`.
 - `dossier.txt`: written BY THE GAME on the first poll of each mission
   (`.tmp`, then `cf.renameFile`; written directly if the rename fails).
@@ -175,8 +181,9 @@ Lives outside `content/`, so FSO never sees it. Python 3.12 venv in
 pinned in `voice/requirements.txt`). Run `voice\run.bat`, or
 `voice\.venv\Scripts\python voice\ptt.py [--text "..."] [--dry-run]`.
 
-- `config.py`: PTT keys (`caps lock` and `space`; the user unbound Space
-  in the game's controls for this), handoff folder, Whisper and
+- `config.py`: PTT keys (only `space` since 2026-12-12; Caps Lock was
+  dropped at the user's request; the user unbound Space in the game's
+  controls for this), handoff folder, Whisper and
   Ollama settings, dossier placement.
 - `prompt.py`: the long system preamble plus ~23 few-shot examples, sent
   as user/assistant turns of the SAME request (the user asked for no memory
