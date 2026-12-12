@@ -16,8 +16,12 @@
 --   Each line is checked and run on its own.
 --
 -- targeting.txt  a ship name to target, e.g.  GTC Orff
---   If there are several lines, the last one wins. The ship must be
+--   If there are several name lines, the last one wins. The ship must be
 --   targetable by hand (see isTargetable).
+--   A line starting with "@" presses one of the game's own targeting keys
+--   instead, e.g. @TARGET_NEXT_CLOSEST_HOSTILE (names: TARGET_KEYS below).
+--   Key lines run in order, one per frame, after any name line; the game
+--   then behaves exactly as if the key was pressed (its own fail beep too).
 --
 -- Names match exactly first, then case-insensitively.
 --
@@ -448,8 +452,79 @@ end
 -- targeting
 ------------------------------------------------------------------------
 -- Sets the player's target to the ship named on the last line.
+local targetByName   -- defined below
+
+------------------------------------------------------------------------
+-- targeting keys
+------------------------------------------------------------------------
+-- The only keys a voice command may press: the game's targeting controls
+-- (IoActionId names, matched exactly by useButtonControl).
+local TARGET_KEYS = {}
+for _, k in ipairs({
+  "TARGET_NEXT", "TARGET_PREV",
+  "TARGET_NEXT_CLOSEST_HOSTILE", "TARGET_PREV_CLOSEST_HOSTILE",
+  "TARGET_NEXT_CLOSEST_FRIENDLY", "TARGET_PREV_CLOSEST_FRIENDLY",
+  "TARGET_SHIP_IN_RETICLE", "TARGET_SUBOBJECT_IN_RETICLE",
+  "TARGET_NEXT_SUBOBJECT", "TARGET_PREV_SUBOBJECT",
+  "TARGET_NEXT_LIVE_TURRET", "TARGET_PREV_LIVE_TURRET",
+  "TARGET_NEXT_BOMB", "TARGET_PREV_BOMB",
+  "TARGET_CLOSEST_SHIP_ATTACKING_SELF", "TARGET_CLOSEST_SHIP_ATTACKING_TARGET",
+  "TARGET_TARGETS_TARGET", "TARGET_NEWEST_SHIP", "TARGET_NEXT_ESCORT_SHIP",
+  "TARGET_NEXT_UNINSPECTED_CARGO", "TARGET_PREV_UNINSPECTED_CARGO",
+  "TARGET_LAST_TRANMISSION_SENDER", "TARGET_CLOSEST_REPAIR_SHIP",
+  "STOP_TARGETING_SHIP", "STOP_TARGETING_SUBSYSTEM",
+}) do TARGET_KEYS[k] = true end
+
+local keyQueue    = {}   -- key names waiting to be pressed, oldest first
+local lastPressAt = -1   -- mission time of the last press
+
+-- Script key presses only count in ADDITIVE (or OVERRIDE) button mode; the
+-- engine ORs them into the player's keys and clears them after one frame
+-- (FSO keycontrol.cpp). Another script's OVERRIDE mode is left alone.
+local function pressKey(name)
+  local mode = ba.setButtonControlMode()   -- no argument: just reads it
+  if mode ~= "ADDITIVE" and mode ~= "OVERRIDE" then
+    ba.setButtonControlMode(BUTTON_CONTROL_LUA_ADDITIVE)
+    ba.getControlInfo():clearLuaButtonInfo()   -- drop stale bits from NORMAL mode
+  end
+  ba.getControlInfo():useButtonControl(-1, name)
+  log("pressed " .. name)
+end
+
+-- One key per frame of mission time, so "turn off targeting, then next
+-- hostile" are two separate presses. Paused = mission time stands still.
+local function pressQueuedKey()
+  if #keyQueue == 0 then return end
+  local t = mn.getMissionTime()
+  if t <= lastPressAt then return end
+  lastPressAt = t
+  local ok, err = pcall(pressKey, table.remove(keyQueue, 1))
+  if not ok then log("key press error: " .. tostring(err)) end
+end
+
+local function queueKeys(keys)
+  for _, line in ipairs(keys) do
+    local k = trim(line:sub(2))
+    if TARGET_KEYS[k] then
+      keyQueue[#keyQueue + 1] = k
+    else
+      log("ignored target key '" .. line .. "': not a targeting key")
+      failSound(SOUND_TARGET_FAIL)
+    end
+  end
+end
+
+-- "@KEY" lines are queued; of the other lines, the last is a ship name.
 local function runTargetLines(lines)
-  local name = lines[#lines]   -- newest line wins
+  local names, keys = {}, {}
+  for _, l in ipairs(lines) do
+    if l:sub(1, 1) == "@" then keys[#keys + 1] = l else names[#names + 1] = l end
+  end
+  if #names > 0 then targetByName(names[#names]) end
+  queueKeys(keys)
+end
+
+targetByName = function(name)
   local m = scanMission()
   local player = m.player
   if not player then log("ignored target '" .. name .. "': no player ship") return end
@@ -660,11 +735,14 @@ engine.addHook("On Mission Start", function()
   nextCheck = 0
   primed    = false
   dossierDone = false
+  keyQueue    = {}
+  lastPressAt = -1
   -- pendingDelete is kept: a file left over from last mission still gets deleted
 end)
 
 engine.addHook("On Frame", function()
   if not mn.isInMission() then return end
+  pressQueuedKey()   -- every frame, not just every poll
   local t = mn.getMissionTime()
   if t < nextCheck then return end
   nextCheck = t + CHECK_INTERVAL

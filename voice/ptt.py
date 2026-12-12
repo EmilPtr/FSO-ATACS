@@ -24,6 +24,7 @@ import requests
 
 import config
 import dossier
+import fastpath
 from prompt import EXAMPLES, ORDERS, SYSTEM_PROMPT
 
 COMMAND_BASE = "commands"
@@ -269,6 +270,15 @@ def handle_text(text, dry_run=False):
     if not text:
         log("  (heard nothing)")
         return
+    # basic targeting phrases skip the model (see fastpath.py)
+    d = DOSSIER.current
+    lines = fastpath.match(text, dossier.target_names(d) if d else None)
+    if lines:
+        log(f"  fast path -> targeting.txt: {' '.join(lines)}")
+        if not dry_run:
+            write_handoff(TARGET_BASE, lines)
+        return
+
     t0 = time.monotonic()
     try:
         reply = ask_model(text)
@@ -300,7 +310,9 @@ def handle_text(text, dry_run=False):
 WHISPER_HINT = (
     "FreeSpace radio. Alpha, Beta, Gamma, Delta wing. Alpha 2, Beta 3. "
     "Attack my target. Form on my wing. Disable, disarm, guard, depart. "
-    "Target Arjuna 2. Cargo Gamma. GTC Orff."
+    "Target Arjuna 2. Cargo Gamma. GTC Orff. Target the nearest hostile, "
+    "next bomber, turret, subsystem, the ship in my reticle, my attacker. "
+    "Clear target."
 )
 
 

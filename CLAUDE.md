@@ -73,7 +73,18 @@ left off `-mod`. The package must be saved in mod.json for this to work.
   or not, like the comm menu's "All Fighters". `all` is only used if no
   ship or wing has that name. Target is a ship name, `mytarget`, or empty. Several lines are
   allowed, for example one sentence that holds two orders.
-- `targeting.txt`: a ship name. If there are several lines, the last wins.
+- `targeting.txt`: a ship name. If there are several name lines, the last
+  wins. A line `@KEY` instead presses one of the game's own targeting keys
+  (whitelist `TARGET_KEYS` in voicecmd.lua: IoActionId names such as
+  `TARGET_NEXT_CLOSEST_HOSTILE`, `STOP_TARGETING_SHIP`). Key lines run in
+  order, one per frame of mission time, after any name line. How (FSO
+  source, 2026-12-12): `ba.setButtonControlMode(BUTTON_CONTROL_LUA_ADDITIVE)`
+  once (script presses are ignored in NORMAL mode; another script's
+  OVERRIDE is left alone), then `ba.getControlInfo():useButtonControl(-1,
+  NAME)` (exact, case-sensitive IoActionId name). The engine ORs it into
+  the player's keys for one frame and runs the same code as a real key
+  press, including its own fail beep. Note the engine's typo:
+  `TARGET_LAST_TRANMISSION_SENDER`.
 - `dossier.txt`: written BY THE GAME on the first poll of each mission
   (`.tmp`, then `cf.renameFile`; written directly if the rename fails).
   In game the rename has always failed so far, and the direct write works;
@@ -226,10 +237,16 @@ pinned in `voice/requirements.txt`). Run `voice\run.bat`, or
   Whisper → model correctly. Live push-to-talk with the mic in game
   (2026-12-11): the user reports it "works like a charm". No timings or
   frame-hitch checks were taken during that run.
-- **Pinned by the user (2026-12-11), not now:** a regex fast path that
-  skips the model for simple phrases ("target X", "<wing> attack my
-  target", "<wing> form on my wing") and only calls the model for anything
-  else. Would save ~0.8 s on those phrases. Come back to it later.
+- **Fast path** (`voice/fastpath.py`, 2026-12-12): a whole call that is
+  one basic targeting command skips the model (saves ~0.6 s) and writes
+  `@KEY` lines, or a ship name for "target <name>" when the name snaps to
+  the dossier. Covers next/previous/nearest hostile and friendly, bomb or
+  bomber, turret, subsystem (next/prev/in reticle), ship in reticle, my
+  attacker, target's attacker, target's target, newest ship, escort,
+  uninspected cargo, last sender, repair ship, next/prev ship, clear target,
+  clear subsystem. "Nearest X" = `STOP_TARGETING_SHIP` then the "next
+  closest" key. Anything with an order in it goes to the model. Tested on
+  33 typed phrases (33/33); per the user, fast path is for targeting only.
 - Ship dossier (`voice/dossier.py`, 2026-12-12): ptt.py checks
   `dossier.txt` every 1 s and, on a new one, re-caches the model prompt in
   the background (~4.8 s, once per mission). Used three ways: the ship
@@ -284,8 +301,8 @@ each picked up and deleted within ~1–2 s). Log lines, verbatim:
 ## Action items (set by the user 2026-12-11; on hold until they say go)
 
 1. **Ship dossier.** Done 2026-12-12, works in game (see Voice side).
-2. **Regex fast path**, for basic targeting commands only.
-3. **More commands:** just basic targeting commands, for the regex.
+2+3. **Regex fast path + basic targeting commands**, combined by the user.
+   Built 2026-12-12 (see Formats and Voice side); needs an in-game test.
 4. **Audiovisual feedback** when a command is carried out or ignored.
    Done 2026-12-12, works in game (see Formats).
 5. **`all` unit in Lua.** Built 2026-12-12 (see Formats); `ALL_WINGS` is
