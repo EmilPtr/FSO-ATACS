@@ -1,4 +1,4 @@
--- voicecmd.lua
+-- atacs.lua
 -- Gives wingman orders and sets the player's target from two text files.
 -- The files go in FSO's write folder, NOT the mod folder:
 --   %APPDATA%\HardLightProductions\FreeSpaceOpen\<launched mod>\data\
@@ -46,7 +46,7 @@
 --      never read or run again.
 --   3. On the first poll of each mission, leftover files are deleted
 --      without being read.
---   Anything invalid orders nothing: it is logged ("[voicecmd] ignored
+--   Anything invalid orders nothing: it is logged ("[atacs] ignored
 --   ...") and the file is still deleted.
 --
 -- FEEDBACK (like the comm menu):
@@ -114,7 +114,7 @@ local ORDERS = {
 -- helpers
 ------------------------------------------------------------------------
 local function log(msg)
-  ba.print("[voicecmd] " .. msg .. "\n")
+  ba.print("[atacs] " .. msg .. "\n")
 end
 
 local function trim(s)
@@ -232,7 +232,7 @@ local function radio(ships, msgType, subject)
   -- "No subject" must be an INVALID ship handle, not nil: nil fails FSO's
   -- argument check with an error popup (seen in game, 2026-12-12), even
   -- inside pcall. The engine treats an invalid handle as no subject.
-  if not (subject and subject:isValid()) then subject = mn.Ships["<voicecmd no subject>"] end
+  if not (subject and subject:isValid()) then subject = mn.Ships["<atacs no subject>"] end
   local ok, sent = pcall(mn.sendBuiltinMessage, speaker, subject, msgType)
   if not ok then log("radio error: " .. tostring(sent)) return false end
   return sent == true

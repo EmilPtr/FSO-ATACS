@@ -1,4 +1,6 @@
-# FreeSpace Port Voice Commands
+# ATACS: Advanced Targeting And Communications System
+
+A FreeSpace 2 Open mod.
 
 Give wingman orders and pick targets by voice in FreeSpace 2 Open
 (tested with FS Port on FSO 26.2.0). Hold **Space**, speak, release:
@@ -26,7 +28,7 @@ mic ──► Whisper (speech → text, on the GPU via OpenVINO)
                                                             ▼
                          commands.txt / targeting.txt in FSO's write folder
                                                             │
-                         voicecmd.lua (in game) polls, runs, deletes
+                         atacs.lua (in game) polls, runs, deletes
 ```
 
 - **Game side** (`content/`): a Lua script that polls for the two
@@ -58,7 +60,8 @@ phrases on the fast path skip the model and are near-instant.
    It's a dev-mode mod with one package, `content`. Make sure it ends up in
    FSO's `-mod` list next to the mod you play (e.g. FS Port), for example
    by adding it as a dependency or launching it with FS Port's packages.
-   You'll see `[voicecmd] loaded` in `fs2_open.log` (debug build) when it
+   (The folder still carries the original mod id, `VoiceCommandPipeReader`.)
+   You'll see `[atacs] loaded` in `fs2_open.log` (debug build) when it
    works.
 
 2. **Ollama.**
@@ -140,8 +143,8 @@ like the comm menu's *All Fighters*. Several orders in one breath work:
 ## Files
 
 ```
-content/data/tables/voicecmd-sct.tbm   loads the script at game start
-content/data/scripts/voicecmd.lua      all game-side logic
+content/data/tables/atacs-sct.tbm   loads the script at game start
+content/data/scripts/atacs.lua      all game-side logic
 voice/ptt.py                           push-to-talk app (Whisper + model + writer)
 voice/fastpath.py                      regex fast path for targeting
 voice/dossier.py                       mission ship list: prompt, hint, name snapping
@@ -153,7 +156,7 @@ CLAUDE.md                              detailed dev notes and engine findings
 
 The handoff format (`commands.txt`: `unit|order|target` per line;
 `targeting.txt`: a ship name or `@TARGETING_KEY`) is documented at the top
-of `voicecmd.lua` and in `CLAUDE.md`, if you want to drive it from
+of `atacs.lua` and in `CLAUDE.md`, if you want to drive it from
 something else.
 
 ## Known limits
@@ -169,6 +172,6 @@ something else.
 ## Debugging
 
 Use a debug build in Knossos and search `fs2_open.log`
-(`%APPDATA%\HardLightProductions\FreeSpaceOpen\data\`) for `[voicecmd]`:
+(`%APPDATA%\HardLightProductions\FreeSpaceOpen\data\`) for `[atacs]`:
 every order, refusal and key press is logged. The voice app prints what
 Whisper heard, what the model answered, and what was written.

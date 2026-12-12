@@ -1,4 +1,4 @@
-"""The mission's ship dossier, written by the game (voicecmd.lua) to
+"""The mission's ship dossier, written by the game (atacs.lua) to
 dossier.txt in the handoff folder on the first poll of each mission.
 
 It's used three ways:

@@ -2,7 +2,7 @@
   "mod_source": "nebula",
   "installed": true,
   "id": "VoiceCommandPipeReader",
-  "title": "VoiceCommandPipeReader",
+  "title": "ATACS",
   "type": "mod",
   "parent": "FS2",
   "version": "1.0.0",

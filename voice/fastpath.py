@@ -6,7 +6,7 @@ matches; anything with an order in it ("...and Alpha attack it") goes to
 the model.
 
 Two kinds of result:
-  - "@KEY" lines: the game presses its own targeting key (see voicecmd.lua
+  - "@KEY" lines: the game presses its own targeting key (see atacs.lua
     TARGET_KEYS). "nearest X" first turns targeting off, so the key's
     "next closest" starts from the closest.
   - a ship name: "target <name>" when the name is in this mission's dossier.

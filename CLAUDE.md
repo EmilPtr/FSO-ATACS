@@ -1,10 +1,17 @@
-# VoiceCommandPipeReader
+# ATACS (Advanced Targeting And Communications System)
+
+Renamed 2026-12-12 from VoiceCommandPipeReader / "FreeSpace Port Voice
+Commands". The script is now `atacs.lua` (was `voicecmd.lua`) and the
+log tag `[atacs]` (was `[voicecmd]`; older logs and the verbatim log
+lines below were written with the old tag). The Knossos mod id, folder
+name and `mod_flag` are still `VoiceCommandPipeReader`. GitHub:
+https://github.com/EmilPtr/FSO-ATACS
 
 FreeSpace 2 Open mod (Knossos.NET, FSO 26.2.0) for giving wingman orders and
 selecting targets by voice.
 
 Pipeline: Whisper (speech → text) → small local Ollama model (text → command
-lines) → writer drops a file in FSO's write folder → `content/data/scripts/voicecmd.lua`
+lines) → writer drops a file in FSO's write folder → `content/data/scripts/atacs.lua`
 polls, issues, deletes. Both sides are built and work in game (2026-12-12).
 
 ## Layout
@@ -13,8 +20,8 @@ Knossos dev mode: files live in the `content` package folder. That package
 folder is what goes on FSO's `-mod` list; a mod with no package is silently
 left off `-mod`. The package must be saved in mod.json for this to work.
 
-- `content/data/tables/voicecmd-sct.tbm` loads the script on game init.
-- `content/data/scripts/voicecmd.lua` holds all game-side logic.
+- `content/data/tables/atacs-sct.tbm` loads the script on game init.
+- `content/data/scripts/atacs.lua` holds all game-side logic.
 - `scripting.lua` is the FSO-generated Lua API reference (from the
   `-output_script_lua` flag in mod.json). Search it for any API question.
 - `commands.txt` and `targeting.txt` exist only while a command is waiting,
@@ -77,7 +84,7 @@ left off `-mod`. The package must be saved in mod.json for this to work.
   allowed, for example one sentence that holds two orders.
 - `targeting.txt`: a ship name. If there are several name lines, the last
   wins. A line `@KEY` instead presses one of the game's own targeting keys
-  (whitelist `TARGET_KEYS` in voicecmd.lua: IoActionId names such as
+  (whitelist `TARGET_KEYS` in atacs.lua: IoActionId names such as
   `TARGET_NEXT_CLOSEST_HOSTILE`, `STOP_TARGETING_SHIP`). Key lines run in
   order, one per frame of mission time, after any name line. How (FSO
   source, 2026-12-12): `ba.setButtonControlMode(BUTTON_CONTROL_LUA_ADDITIVE)`
@@ -120,7 +127,7 @@ left off `-mod`. The package must be saved in mod.json for this to work.
   evade (any target); form (optional friendly target, defaults to the
   player); depart, still (no target).
 - An invalid command of any kind orders nothing, logs one
-  `[voicecmd] ignored ...` line, and the file is still deleted. This
+  `[atacs] ignored ...` line, and the file is still deleted. This
   includes bad targeting lines and empty files.
 - Feedback (2026-12-12), copied from the comm menu (FSO
   `hudsquadmsg.cpp`): one built-in radio message per command line from a
@@ -311,12 +318,12 @@ Proven in game (FS Port, simulator mission sm1-08a, debug build):
 commands written by hand to the write folder with the tmp+rename protocol,
 each picked up and deleted within ~1–2 s). Log lines, verbatim:
 ```
-[voicecmd] Alpha: form Alpha 1 (2/2 ship(s))
-[voicecmd] Alpha: attack Arjuna 2 (2/2 ship(s))
-[voicecmd] Beta: attack Arjuna 2 (3/3 ship(s))
-[voicecmd] ignored 'Gamma|attack|mytarget': no orderable ship or wing named 'Gamma'
-[voicecmd] ignored 'Delta|attack|mytarget': no orderable ship or wing named 'Delta'
-[voicecmd] ignored 'Beta|attack|Cargo Gamma': won't attack friendly Cargo Gamma
+[atacs] Alpha: form Alpha 1 (2/2 ship(s))
+[atacs] Alpha: attack Arjuna 2 (2/2 ship(s))
+[atacs] Beta: attack Arjuna 2 (3/3 ship(s))
+[atacs] ignored 'Gamma|attack|mytarget': no orderable ship or wing named 'Gamma'
+[atacs] ignored 'Delta|attack|mytarget': no orderable ship or wing named 'Delta'
+[atacs] ignored 'Beta|attack|Cargo Gamma': won't attack friendly Cargo Gamma
 ```
 - `Alpha|form|`: no target defaults to the player; the player (Alpha 1)
   is left out of its own wing's order (2/2 = Alpha 2 and 3).
@@ -355,5 +362,5 @@ version for plain FS2.
 - the `"On Mission Start"` hook name (polling has worked across missions,
   but not verified directly)
 
-Debug: debug build in Knossos; grep `[voicecmd]` in
+Debug: debug build in Knossos; grep `[atacs]` in
 `%APPDATA%\HardLightProductions\FreeSpaceOpen\data\fs2_open.log`.

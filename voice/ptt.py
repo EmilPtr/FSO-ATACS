@@ -1,4 +1,4 @@
-"""Push-to-talk voice driver for VoiceCommandPipeReader.
+"""Push-to-talk voice driver for ATACS (Advanced Targeting And Communications System).
 
 Hold a PTT key (config.PTT_KEYS) and speak; on release the recording goes to Whisper (speech ->
 text). A call that is only a basic targeting command goes straight to
