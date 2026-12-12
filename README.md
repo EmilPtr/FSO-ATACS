@@ -21,7 +21,7 @@ Everything runs locally. There is no cloud service and no account.
 ```
 mic ──► Whisper (speech → text, on the GPU via OpenVINO)
           │
-          ├─ simple targeting phrase? ──► regex fast path ─┐
+          ├─ targeting-key phrase? ───► regex fast path ─┐
           │                                                 │
           └─ anything else ──► local LLM (Ollama,           │
                                qwen2.5:1.5b) → command lines│
@@ -41,7 +41,9 @@ mic ──► Whisper (speech → text, on the GPU via OpenVINO)
   snaps misheard names ("our Juna 2") to real ones ("Arjuna 2").
 
 About 0.6–0.8 s from releasing the key to the order landing; targeting
-phrases on the fast path skip the model and are near-instant.
+phrases on the fast path ("next hostile", "clear target", ...) skip the
+model and are near-instant; targeting a ship or subsystem by name goes
+through the model.
 
 ## Requirements
 
@@ -122,9 +124,12 @@ voice\.venv\Scripts\python voice\ptt.py --text "Alpha, attack my target" --dry-r
 
 "All ships" / "everyone" orders every fighter and bomber you can command,
 like the comm menu's *All Fighters*. Several orders in one breath work:
-"Beta, attack Arjuna 2, and Alpha, form on my wing."
+"Beta, attack Arjuna 2, and Alpha, form on my wing." Full sentences work
+too: "Tell Beta to attack my target" orders the Beta wing (say "Beta 2"
+for the single ship).
 
-**Targeting** (the fast path presses the game's own targeting keys):
+**Targeting** (key phrases press the game's own targeting keys; names go
+through the model):
 
 | You say | Does |
 |---|---|
@@ -145,17 +150,19 @@ like the comm menu's *All Fighters*. Several orders in one breath work:
 ```
 content/data/tables/atacs-sct.tbm   loads the script at game start
 content/data/scripts/atacs.lua      all game-side logic
-voice/ptt.py                           push-to-talk app (Whisper + model + writer)
-voice/fastpath.py                      regex fast path for targeting
-voice/dossier.py                       mission ship list: prompt, hint, name snapping
-voice/prompt.py                        the model's instructions and examples
-voice/config.py                        settings
-scripting.lua                          FSO's generated Lua API reference
-CLAUDE.md                              detailed dev notes and engine findings
+voice/run.bat                       starts the push-to-talk app
+voice/ptt.py                        push-to-talk app (Whisper + model + writer)
+voice/fastpath.py                   regex fast path for targeting keys
+voice/dossier.py                    mission ship list: prompt, hint, name snapping
+voice/prompt.py                     the model's instructions and examples
+voice/config.py                     settings
+scripting.lua                       FSO's generated Lua API reference
+CLAUDE.md                           detailed dev notes and engine findings
 ```
 
 The handoff format (`commands.txt`: `unit|order|target` per line;
-`targeting.txt`: a ship name or `@TARGETING_KEY`) is documented at the top
+`targeting.txt`: a ship name, `@TARGETING_KEY`, or `#subsystem` /
+`#Ship Name|subsystem`) is documented at the top
 of `atacs.lua` and in `CLAUDE.md`, if you want to drive it from
 something else.
 

@@ -35,6 +35,11 @@ quotes, no explanation, no code block. There are two kinds of line.
 2. T shipname
    A TARGET COMMAND. Changes what the PLAYER'S OWN targeting computer has
    selected. Nobody else is ordered to do anything. Starts with "T ".
+   To target a PART of a ship (a subsystem), add "|" and the part:
+   T Arjuna 2|engine   ("target Arjuna 2's engines")
+   T mytarget|engine   ("target the engines", "target their engines")
+   Parts: engine, weapon, sensor, communication, navigation, reactor,
+   bridge, bay.
 
 If the text contains no usable command (noise, a cough, chatter, a question,
 "never mind", "cancel"), reply with a single line:  -
@@ -133,7 +138,10 @@ TARGETS (the target field)
   Hull prefixes are written in capitals: GTC, GTD, GTF, GTSC, GTFr, GTCv,
   GTT, GTI, GVC, GVD, GVF, GVFr, GVT, GVS, SC, SD, SF, SJ, SB, SFr, PVD.
 - Orders that have no target (depart, still, and form "on me") -> empty: the line ends with "|".
-- A T line always names a ship. It is never "T mytarget".
+- A T line always names a ship. It is never "T mytarget", except with a
+  part: "T mytarget|engine".
+- When WINGMEN are told to hit a part, it is an ORDER on the ship:
+  engines -> disable, weapons/guns -> disarm, anything else -> attack.
 
 =====================================================================
 SPEECH RECOGNITION MISTAKES
@@ -200,6 +208,12 @@ EXAMPLES = [
      'O Alpha|form|'),
     ('Kill him.',
      'O all|attack|mytarget'),
+    ('Target their engines.',
+     'T mytarget|engine'),
+    ("Target Arjuna 2's weapons and have Beta attack it.",
+     'T Arjuna 2|weapon\nO Beta|attack|mytarget'),
+    ("Alpha, take out the Taurvi's engines.",
+     'O Alpha|disable|Taurvi'),
     ('Um, never mind.',
      '-'),
     ('What was that?',

@@ -207,7 +207,8 @@ pinned in `voice/requirements.txt`). Run `voice\run.bat`, or
   inside the system text, and they're a fixed prefix, so Ollama caches them.
 - Model output (the user asked for the smallest structured output, no
   JSON): one line per command. `O unit|order|target` = wingman order,
-  `T ship` = target command, `-` = nothing usable. About 5-8 tokens instead
+  `T ship` = target command, `T ship|part` = subsystem target, `-` =
+  nothing usable. About 5-8 tokens instead
   of ~22 for JSON. `num_predict` 80 and stop at a blank line.
 - `ptt.py`: hold the key → record (mic stream always open, audio kept only
   while held) → release → Whisper `base.en` → one `/api/chat` call (temperature 0) → `T` goes
@@ -215,7 +216,9 @@ pinned in `voice/requirements.txt`). Run `voice\run.bat`, or
   Each write clears `X.tmp`, writes UTF-8 without BOM, renames to `X.txt`,
   and never overwrites a `.txt` that's still waiting (gives up after 5 s).
 - Python fixes for the 1.5B model's slips (tested): before the model,
-  "alpha to" → "Alpha 2" and "cover/protect/guard me" → "form on me";
+  "alpha to" → "Alpha 2" (but not when to/too/for/won/tree is directly
+  followed by a verb or article: "tell Beta to attack" is the wing;
+  "Beta to, attack" still becomes Beta 2; 2026-12-12) and "cover/protect/guard me" → "form on me";
   after it, two commands run together on one line are split, extra `|`
   fields dropped, order synonyms mapped (escort → guard, ...), unit
   suffixes (wing/squad/...) stripped, misheard wing names fixed (better →
@@ -269,23 +272,34 @@ pinned in `voice/requirements.txt`). Run `voice\run.bat`, or
   (2026-12-11): the user reports it "works like a charm". No timings or
   frame-hitch checks were taken during that run.
 - **Fast path** (`voice/fastpath.py`, 2026-12-12): a whole call that is
-  one basic targeting command skips the model (saves ~0.6 s) and writes
-  `@KEY` lines, or a ship name for "target <name>" when the name snaps to
-  the dossier. Covers next/previous/nearest hostile and friendly, bomb or
+  one targeting-KEY command skips the model (saves ~0.6 s) and writes
+  `@KEY` lines. Covers next/previous/nearest hostile and friendly, bomb or
   bomber, turret, subsystem (next/prev/in reticle), ship in reticle, my
   attacker, target's attacker, target's target, newest ship, escort,
   uninspected cargo, last sender, repair ship, next/prev ship, clear target,
-  clear subsystem. "Nearest X" = `STOP_TARGETING_SHIP` then the "next
-  closest" key. Subsystems by name: engines/drive/thrusters → `engine`,
-  weapons/guns → `weapon`, sensors/radar → `sensor`, comms/radio →
-  `communication`, nav → `navigation`, reactor/power → `reactor`, bridge,
-  hangar/fighter bay → `bay`; optional ship ("the Orff's engines",
-  "engines on the Orff", "Orff engines"), which must be in the dossier or
-  the call goes to the model (so "Alpha disable engines" stays an order).
-  A trailing number word in a ship name becomes digits ("freighter one").
-  Without that, "target freighter one's engines" went to the model and
-  came out as `all|disable|mytarget`. Tests: 20/20 subsystem phrases. Anything with an order in it goes to the model. Tested on
-  33 typed phrases (33/33); per the user, fast path is for targeting only.
+  clear subsystem. Whisper often mishears "reticle" (user, 2026-12-12):
+  `_RETICLE` also takes radical/radicle, ridicule, article, particle,
+  vertical, retical... (guessed variants, the real ones weren't logged).
+  "Nearest X" = `STOP_TARGETING_SHIP` then the "next
+  closest" key. Anything else goes to the model. Tested on 35 typed
+  phrases (35/35).
+  **User's decision (2026-12-12): targeting a specific ship or subsystem by
+  name is NOT on the fast path**; the model does it. (It briefly was, with
+  dossier-checked names; removed.)
+- Subsystem targeting via the model: `T ship|part` (`T mytarget|part` =
+  the current target), parsed to `#ship|stem` / `#stem` lines; part words
+  map to stems in `fastpath.subsystem_stem` (engines/drive/thrusters →
+  `engine`, weapons/guns → `weapon`, sensors/radar → `sensor`,
+  comms/radio → `communication`, nav → `navigation`, reactor/power →
+  `reactor`, bridge, hangar/fighter bay → `bay`). A "part" with a digit is
+  really a ship name (`T mytarget|juna 2` from "target our juna 2").
+  Wingmen told to hit a part get an order on the ship (engines → disable,
+  weapons → disarm, else attack). A separate `S` line kind was tried first
+  and rejected: the model ignored it and two old phrases broke (15/21);
+  `T ship|part` is what the model writes on its own. Tests with the
+  sample dossier: 21/21 (15 old + 6 subsystem) and 8/8 more unseen
+  name/subsystem phrases ("the Poseidon's bridge" → `#GTFr Poseidon|bridge`,
+  "thrusters" → engine).
 - Ship dossier (`voice/dossier.py`, 2026-12-12): ptt.py checks
   `dossier.txt` every 1 s and, on a new one, re-caches the model prompt in
   the background (~4.8 s, once per mission). Used three ways: the ship
@@ -341,7 +355,9 @@ each picked up and deleted within ~1–2 s). Log lines, verbatim:
 
 1. **Ship dossier.** Done 2026-12-12, works in game (see Voice side).
 2+3. **Regex fast path + basic targeting commands**, combined by the user.
-   Built 2026-12-12 (see Formats and Voice side); needs an in-game test.
+   Built 2026-12-12 (see Formats and Voice side); works in game (user,
+   2026-12-12), including subsystem targeting by name and the
+   `On Mission End` key release.
 4. **Audiovisual feedback** when a command is carried out or ignored.
    Done 2026-12-12, works in game (see Formats).
 5. **`all` unit in Lua.** Done 2026-12-12, works in game (see Formats);
@@ -353,9 +369,6 @@ version for plain FS2.
 
 ## Untested
 
-- the targeting fast path / key presses in game (items 2+3), after the
-  one-frame ADDITIVE fix
-- subsystem targeting by name in game
 - later-wave ship names in the dossier
 - the `set-player-target` SEXP fallback (never needed so far)
 - "none"-rule orders (depart, still): skipped by choice

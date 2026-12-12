@@ -80,8 +80,9 @@ def ask_model(text, num_predict=80):
 
 
 def parse_reply(reply):
-    """Model reply -> list of ("O", unit, order, target) / ("T", ship).
-    Lines that aren't one of the two forms are skipped ("-" = no command)."""
+    """Model reply -> list of ("O", unit, order, target) / ("T", ship) /
+    ("S", ship or "mytarget", subsystem) from "T ship|part". Lines that
+    aren't one of those forms are skipped ("-" = no command)."""
     commands = []
     # a model that runs two commands together on one line ("O a|b|, O c|d|")
     reply = re.sub(r"[,;]\s*(?=[OT] [A-Za-z])", "\n", reply)
@@ -89,9 +90,14 @@ def parse_reply(reply):
         line = line.strip().strip("`\"'").strip()
         kind, _, rest = line.partition(" ")
         kind = kind.rstrip(":").upper()
-        if kind == "T" and rest.count("|") >= 1:
-            kind = "O"            # "T Beta|disarm|X": an order with the wrong letter
-        if kind == "T" and rest.strip():
+        parts = [p.strip().lower() for p in rest.split("|")]
+        if kind == "T" and (len(parts) >= 3 or (len(parts) == 2 and (
+                parts[1] in ORDERS or parts[1] in ORDER_SYNONYMS))):
+            kind = "O"            # "T Beta|disarm|X" / "T Alpha|form": an order with the wrong letter
+        if kind == "T" and rest.count("|") == 1:
+            ship, _, sub = rest.partition("|")       # "T Arjuna 2|engine": a subsystem
+            commands.append(("S", ship.strip(), sub.strip()))
+        elif kind == "T" and rest.strip():
             commands.append(("T", rest.strip()))
         elif kind == "O" and "|" in rest:
             unit, order, target = (rest.split("|") + [""])[:3]   # extra fields dropped
@@ -153,12 +159,33 @@ UNIT_SUFFIXES = {"wing", "wings", "squad", "squadron", "team", "flight",
                  "group"}
 
 
+# Number words that are also ordinary words. After a wing name they stay
+# words when a verb or article follows: "tell Beta to attack" is the WING,
+# not Beta 2. ("Beta to, attack" with a pause still becomes Beta 2.)
+AMBIGUOUS_NUMBERS = {"to", "too", "for", "won", "tree"}
+_FOLLOWS_AS_WORD = (
+    set(ORDERS) | set(ORDER_SYNONYMS)
+    | {"take", "go", "help", "cover", "watch", "get", "break", "fall", "head",
+       "come", "pull", "back", "focus", "shoot", "fire", "ignore", "target",
+       "the", "a", "an", "me", "us", "my", "him", "her", "it", "them", "that",
+       "this", "now"}
+)
+
+
 def normalize_transcript(text):
     """Before the model: "alpha to" / "beta-two" -> "Alpha 2". The 1.5B
     model tends to drop the number otherwise."""
     pattern = r"\b(%s)[\s,-]+(%s)\b" % ("|".join(GREEK), "|".join(NUMBER_WORDS))
-    text = re.sub(pattern, lambda m: m.group(1).capitalize() + " "
-                  + NUMBER_WORDS[m.group(2).lower()], text, flags=re.I)
+
+    def number(m):
+        word = m.group(2).lower()
+        if word in AMBIGUOUS_NUMBERS:
+            nxt = re.match(r"\s+([a-z]+)", text[m.end():], flags=re.I)
+            if nxt and nxt.group(1).lower() in _FOLLOWS_AS_WORD:
+                return m.group(0)
+        return m.group(1).capitalize() + " " + NUMBER_WORDS[word]
+
+    text = re.sub(pattern, number, text, flags=re.I)
     # a misheard wing name opening the call: "better, disarm X" -> "Beta, ..."
     # (with a dossier the model otherwise reads "better ..." as a target command)
     text = re.sub(r"^\s*(%s)\b" % "|".join(WING_FIXES),
@@ -191,13 +218,29 @@ def clean_name(name):
 
 
 def to_handoff(commands):
-    """Parsed commands -> (command lines, target name or None). Drops anything
-    malformed; the game checks the rest (names, teams, target rules)."""
-    order_lines, target_name = [], None
+    """Parsed commands -> (command lines, targeting lines). Targeting lines
+    are a ship name (only the last one is kept, like the game) and "#..."
+    subsystem lines. Drops anything malformed; the game checks the rest
+    (names, teams, target rules)."""
+    order_lines, target_name, sub_lines = [], None, []
     d = DOSSIER.current
     unit_names = dossier.unit_names(d) if d else {}
     target_names = dossier.target_names(d) if d else {}
     for c in commands:
+        if c[0] == "S" and re.search(r"\d", c[2]):
+            # "T mytarget|juna 2" (from "target our juna 2"): a part never
+            # has a number, so the "part" is really a ship name
+            c = ("T", c[2])
+        if c[0] == "S":
+            stem = fastpath.subsystem_stem(c[2])
+            ship = clean_name(c[1])
+            if ship.lower() in MYTARGET_WORDS:
+                ship = ""
+            if ship:
+                ship = dossier.snap(ship, target_names)
+            if stem:
+                sub_lines.append(f"#{ship}|{stem}" if ship else f"#{stem}")
+            continue
         if c[0] == "T":
             target = dossier.snap(clean_name(c[1]), target_names)
             if target and target.lower() not in MYTARGET_WORDS:
@@ -236,7 +279,7 @@ def to_handoff(commands):
         else:
             unit = dossier.snap(unit, unit_names)
         order_lines.append(f"{unit}|{order}|{target}")
-    return order_lines, target_name
+    return order_lines, ([target_name] if target_name else []) + sub_lines
 
 
 # ---------------------------------------------------------------------
@@ -273,9 +316,8 @@ def handle_text(text, dry_run=False):
     if not text:
         log("  (heard nothing)")
         return
-    # basic targeting phrases skip the model (see fastpath.py)
-    d = DOSSIER.current
-    lines = fastpath.match(text, dossier.target_names(d) if d else None)
+    # targeting-key phrases skip the model (see fastpath.py)
+    lines = fastpath.match(text)
     if lines:
         log(f"  fast path -> targeting.txt: {' '.join(lines)}")
         if not dry_run:
@@ -290,16 +332,16 @@ def handle_text(text, dry_run=False):
         return
     log(f"  model ({time.monotonic() - t0:.2f}s): {reply.strip()!r}")
 
-    order_lines, target_name = to_handoff(parse_reply(reply))
-    if not order_lines and not target_name:
+    order_lines, target_lines = to_handoff(parse_reply(reply))
+    if not order_lines and not target_lines:
         log("  -> no command")
         return
     # targeting first: the game reads it first in a poll, so a
     # "target X, attack it" pair resolves mytarget to X
-    if target_name:
-        log(f"  -> targeting.txt: {target_name}")
+    if target_lines:
+        log(f"  -> targeting.txt: {' '.join(target_lines)}")
         if not dry_run:
-            write_handoff(TARGET_BASE, [target_name])
+            write_handoff(TARGET_BASE, target_lines)
     if order_lines:
         for line in order_lines:
             log(f"  -> commands.txt:  {line}")
@@ -315,7 +357,8 @@ WHISPER_HINT = (
     "Attack my target. Form on my wing. Disable, disarm, guard, depart. "
     "Target Arjuna 2. Cargo Gamma. GTC Orff. Target the nearest hostile, "
     "next bomber, turret, subsystem, the ship in my reticle, my attacker. "
-    "Clear target."
+    "Target their engines, weapons, sensors, comms, navigation, reactor, "
+    "bridge, hangar bay. Clear target."
 )
 
 
@@ -397,10 +440,15 @@ def run_push_to_talk(dry_run):
     if not os.path.isdir(config.HANDOFF_DIR) and not dry_run:
         log(f"  !! handoff folder missing: {config.HANDOFF_DIR}")
 
+    # Both threads catch everything: an uncaught error would end the thread
+    # silently, and push-to-talk (or mission changes) would stop working.
     def dossier_poller():
         while True:
             time.sleep(config.DOSSIER_POLL_S)
-            check_dossier()
+            try:
+                check_dossier()
+            except Exception as e:
+                log(f"  !! dossier check failed: {e}")
 
     threading.Thread(target=dossier_poller, daemon=True).start()
 
@@ -418,7 +466,10 @@ def run_push_to_talk(dry_run):
                 log(f"  !! transcription failed: {e}")
                 continue
             log(f'heard ({secs:.1f}s audio, {time.monotonic() - t0:.1f}s): "{text}"')
-            handle_text(text, dry_run)
+            try:
+                handle_text(text, dry_run)
+            except Exception as e:   # e.g. a handoff write refused by Windows
+                log(f"  !! command failed: {e!r}")
 
     threading.Thread(target=worker, daemon=True).start()
 

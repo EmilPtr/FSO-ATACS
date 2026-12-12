@@ -848,16 +848,24 @@ end
 ------------------------------------------------------------------------
 -- hooks
 ------------------------------------------------------------------------
-engine.addHook("On Mission Start", function()
-  nextCheck = 0
-  primed    = false
-  dossierDone = false
+-- Drop queued keys and never leave ADDITIVE mode on outside a mission
+-- (the 26.2.0 trap, see pressKey).
+local function resetKeys()
   keyQueue    = {}
   lastPressAt = -1
   if keyHeld then releaseKeys() end
   keyHeld     = false
+end
+
+engine.addHook("On Mission Start", function()
+  nextCheck = 0
+  primed    = false
+  dossierDone = false
+  resetKeys()
   -- pendingDelete is kept: a file left over from last mission still gets deleted
 end)
+
+engine.addHook("On Mission End", resetKeys)
 
 engine.addHook("On Frame", function()
   if not mn.isInMission() then return end
