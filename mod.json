@@ -1,0 +1,45 @@
+{
+  "mod_source": "nebula",
+  "installed": true,
+  "id": "VoiceCommandPipeReader",
+  "title": "VoiceCommandPipeReader",
+  "type": "mod",
+  "parent": "FS2",
+  "version": "1.0.0",
+  "private": true,
+  "stability": null,
+  "description": "",
+  "notes": "",
+  "logo": null,
+  "tile": null,
+  "banner": null,
+  "release_thread": null,
+  "videos": [],
+  "screenshots": [],
+  "attachments": [],
+  "first_release": null,
+  "last_update": null,
+  "cmdline": "-output_script_lua",
+  "mod_flag": [
+    "VoiceCommandPipeReader"
+  ],
+  "dev_mode": true,
+  "custom_build": null,
+  "owners": null,
+  "packages": [
+    {
+      "name": "content",
+      "notes": "",
+      "status": "required",
+      "dependencies": null,
+      "environment": null,
+      "folder": "content",
+      "is_vp": false,
+      "files": [],
+      "filelist": [],
+      "executables": [],
+      "check_notes": null,
+      "isEnabled": true
+    }
+  ]
+}

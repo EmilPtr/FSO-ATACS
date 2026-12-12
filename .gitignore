@@ -1,0 +1,12 @@
+# Python
+voice/.venv/
+__pycache__/
+*.pyc
+
+# Whisper model and OpenVINO kernel cache (~350 MB, re-downloadable)
+voice/models/
+
+# Handoff files, in case one lands here during testing
+*.tmp
+commands.txt
+targeting.txt

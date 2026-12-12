@@ -1,0 +1,249 @@
+# VoiceCommandPipeReader
+
+FreeSpace 2 Open mod (Knossos.NET, FSO 26.2.0) for giving wingman orders and
+selecting targets by voice.
+
+Pipeline: Whisper (speech → text) → small local Ollama model (text → command
+lines) → writer drops a file in FSO's write folder → `content/data/scripts/voicecmd.lua`
+polls, issues, deletes. The game side is built; the voice side is not started yet.
+
+## Layout
+
+Knossos dev mode: files live in the `content` package folder. That package
+folder is what goes on FSO's `-mod` list; a mod with no package is silently
+left off `-mod`. The package must be saved in mod.json for this to work.
+
+- `content/data/tables/voicecmd-sct.tbm` loads the script on game init.
+- `content/data/scripts/voicecmd.lua` holds all game-side logic.
+- `scripting.lua` is the FSO-generated Lua API reference (from the
+  `-output_script_lua` flag in mod.json). Search it for any API question.
+- `commands.txt` and `targeting.txt` exist only while a command is waiting,
+  and live in the handoff folder below, never in the mod folder.
+
+## Handoff folder (learned in testing, 2026-12-11)
+
+- `cf.deleteFile(name, "data")` only deletes in FSO's write folder:
+  `%APPDATA%\HardLightProductions\FreeSpaceOpen\<launched mod folder>\data\`.
+  When launching FS Port that's `...\FreeSpaceOpen\fsport-mediavps-4.7.2\data\`.
+  It changes if a different mod is launched or the mod version changes.
+- A command file in the mod folder can be read but never deleted.
+- `cf.fileExists` caches mod-folder files: after a mod-folder file was
+  removed by hand, it still reported the file as existing for the rest of
+  the session. So the delete loop also counts `cf.deleteFile` returning true
+  as success. Before that fix, a stale "pending delete" flag made the loop
+  delete new commands unread, with no log line.
+- Proven: the script loads, sees files created mid-mission, and resolves
+  ship names (the mission's internal names match the HUD in sm1-08a).
+
+## Player targeting (learned from FSO source, 2026-12-11)
+
+- `ship.TargetSubsystem = nil` CLEARS THE WHOLE TARGET (the setter's else
+  branch calls `set_target_objnum(aip, -1)`). Never do it. Changing
+  `Target` already drops the old subsystem (`set_target_objnum` calls
+  `set_targeted_subsys(aip, NULL, -1)` on a target change).
+- Setting `player.Target` silently does nothing if the argument isn't a
+  valid handle. The script reads it back and falls back to the SEXP
+  `mn.runSEXP("( set-player-target !Ship Name! )")`. In SEXP strings,
+  `!x!` means `"x"` and `!!` means a literal `!`. The SEXP always reports
+  success, so only the readback tells whether it worked.
+- `clear-player-target` (0 args) also exists.
+- Proven in game (2026-12-11): voice targeting of "Beta 3" and "Cargo
+  Gamma" works through the plain `player.Target = ship` assignment, and the
+  target held for 10 polls. The SEXP fallback was never needed; it stays as
+  a safety net together with the readback. The temporary DIAG logging used
+  to prove this has been removed from the script.
+
+## Handoff protocol
+
+- No file means there is nothing to do.
+- Writer: write `X.tmp`, close it, rename it to `X.txt`. If `X.txt` still
+  exists, wait and retry. Never write into or replace an existing `X.txt`.
+- Game: polls every 0.2s of mission time, reads `X.txt`, marks it as
+  handled, issues it, then deletes it. Deletion is a delete/check loop (10
+  tries per poll, retried each poll until the file is gone); a handled file
+  is never read or run twice, even if running it raised an error.
+- On the first poll of each mission, leftover files are deleted without
+  being read.
+
+## Formats
+
+- `commands.txt`: one command per line, `unit|order|target`. Unit is a ship
+  or a wing. Target is a ship name, `mytarget`, or empty. Several lines are
+  allowed, for example one sentence that holds two orders.
+- `targeting.txt`: a ship name. If there are several lines, the last wins.
+- Orders: attack, disable, disarm (enemy target); guard (friendly target);
+  evade (any target); form (optional friendly target, defaults to the
+  player); depart, still (no target).
+- An invalid command of any kind does nothing in game, logs one
+  `[voicecmd] ignored ...` line, and the file is still deleted. This
+  includes bad targeting lines and empty files.
+- Names match exactly first, then case-insensitively. Ships and wings are
+  scanned once per file that is run, not once per lookup.
+
+## Deferred: known issues to come back to
+
+- **Neutral and Unknown teams.** "Enemy" and "friendly" are currently
+  same-team / different-team checks. Cargo, navbuoys etc. are often on a
+  neutral or Unknown team, so `guard` on them is rejected and `attack` on
+  neutrals is allowed. Fix: use `player.Team:attacks(target.Team)` (IFF) in
+  `planCommand`.
+- **Display names.** Only the internal `ship.Name` is matched, and the HUD can
+  show a different `ship.DisplayName`. The plan is a large ship dossier for
+  the Ollama model so it only outputs real internal names. Don't add
+  DisplayName matching in Lua unless that plan changes.
+- **Dying and departing ships.** They can still be ordered, and can still be
+  used as targets. Fix if needed: skip `isDying()`, `isDepartingWarp()` and
+  `isDepartingDockbay()`.
+- **Byte-order mark.** A UTF-8 BOM at the start of the file breaks the first
+  line's unit name. The writer should avoid it; stripping it in Lua is a
+  one-line fallback.
+- **UTF-16 output.** PowerShell `>` writes UTF-16, which the script can't
+  parse. The writer must write UTF-8 without a BOM.
+- **Atomic rename.** `X.tmp` must sit in the same folder (same drive) as
+  `X.txt`, or the rename becomes a copy and is no longer atomic.
+- **Paused game.** Commands given while paused stay queued and run on
+  unpause. This is intended; the user is fine with it.
+- **Writer: start each .tmp fresh.** Every new write to `X.tmp` clears the
+  existing `X.tmp` first, then writes.
+
+## Approximations and gaps in current rules
+
+- **Commandable ships.** These are ships on the player's team, in a wing,
+  and not the player. The mission's per-ship "accepted orders" (FRED Player
+  Orders) is not exposed in the Lua API as far as was found, so ships the
+  designer locked can still be ordered.
+- **Targetable ships.** Voice targeting refuses `HiddenFromSensors` ships and
+  hostile `Stealthed` ships. Nebula sensor range is not checked. Command
+  targets (e.g. `Alpha|attack|X`) are not checked for targetability.
+
+## Voice side (`voice/`, started 2026-12-11)
+
+Lives outside `content/`, so FSO never sees it. Python 3.12 venv in
+`voice/.venv` (openvino-genai, sounddevice, keyboard, requests, numpy;
+pinned in `voice/requirements.txt`). Run `voice\run.bat`, or
+`voice\.venv\Scripts\python voice\ptt.py [--text "..."] [--dry-run]`.
+
+- `config.py`: PTT key (default `caps lock`), handoff folder, Whisper and
+  Ollama settings, `ALL_WINGS`.
+- `prompt.py`: the long system preamble plus ~23 few-shot examples, sent
+  as user/assistant turns of the SAME request (the user asked for no memory
+  between requests; every request sends exactly these turns, then the new
+  call). Real turns made the 1.5B model far more accurate than examples
+  inside the system text, and they're a fixed prefix, so Ollama caches them.
+- Model output (the user asked for the smallest structured output, no
+  JSON): one line per command. `O unit|order|target` = wingman order,
+  `T ship` = target command, `-` = nothing usable. About 5-8 tokens instead
+  of ~22 for JSON. `num_predict` 80 and stop at a blank line.
+- `ptt.py`: hold the key → record (mic stream always open, audio kept only
+  while held) → release → Whisper `base.en` → one `/api/chat` call (temperature 0) → `T` goes
+  to `targeting.txt`, `O` to `commands.txt`. Targeting is written first.
+  Each write clears `X.tmp`, writes UTF-8 without BOM, renames to `X.txt`,
+  and never overwrites a `.txt` that's still waiting (gives up after 5 s).
+- Python fixes for the 1.5B model's slips (tested): before the model,
+  "alpha to" → "Alpha 2" and "cover/protect/guard me" → "form on me";
+  after it, two commands run together on one line are split, extra `|`
+  fields dropped, order synonyms mapped (escort → guard, ...), unit
+  suffixes (wing/squad/...) stripped, misheard wing names fixed (better →
+  Beta, gamer → Gamma), "on me" targets emptied, `all` → one line per
+  `ALL_WINGS`, guard with no target → form, attack/disable/disarm/evade
+  with no target → `mytarget`.
+- Whisper runs on the Iris Xe iGPU: OpenVINO GenAI `WhisperPipeline`,
+  model `OpenVINO/whisper-base.en-fp16-ov` in `voice/models/` (fp16; the
+  user said NOT to use quantized int8/int4 variants), GPU kernels cached in
+  `voice/models/ov-cache` (first start ~50 s, then ~4 s). It needs
+  `initial_prompt` (the hint): without it "Arjuna two" → "our Juna too".
+  No CPU fallback: the user had faster-whisper, its packages and its
+  `base.en` model removed (2026-12-11). If the GPU can't load, ptt.py stops.
+  Whisper on disk: ~620 MB (model 148 MB, kernel cache 204 MB, OpenVINO
+  libs ~270 MB).
+- **All timings below were measured ON BATTERY** (Balanced power plan, ~19%
+  charge at the end), so the CPU and iGPU were likely throttled. Re-measure
+  on mains power before comparing.
+- **On mains power (2026-12-11, Balanced plan): ~0.75 s** key release to
+  file written (min 0.66, max 0.86): Whisper 0.17 s, model 0.58 s, all 9
+  spoken test commands correct. Whisper starts in 1.5 s. Battery ~1.2 s.
+- Latency (i7-13700H, no NVIDIA GPU), measured from key release to file
+  written: ~1.25 s (Whisper on the iGPU ~0.32 s, model ~0.9 s). History:
+  ~4.5 s (small.en + JSON) → ~2.0 s (base.en CPU + line format) → ~1.25 s.
+  GPU numbers were measured with FSO NOT running; the game also renders on
+  the Iris Xe, so check live for slower Whisper or frame hitches.
+- Ollama stays on the CPU with its default thread count: `num_thread`
+  4/6/8/10/14 were all slower (0.83 s default). Vulkan on the Iris Xe
+  (needs `OLLAMA_VULKAN=1` AND `OLLAMA_IGPU_ENABLE=1` on the server, else
+  the iGPU is dropped) ran 100% on the GPU at 0.78 s: only 6% faster and it
+  would compete with the game, so not used. The user's Ollama was put back
+  as a plain `ollama serve` without those variables.
+- Smaller model tested and rejected (2026-12-11), scored on 22 phrases
+  with known answers: qwen2.5:1.5b (Q4_K_M) 22/22, 0.94 s avg;
+  qwen2.5:0.5b (Q4_K_M) 15/22, 0.48 s; qwen2.5:0.5b-instruct-q2_K 14/22,
+  0.39 s. The 0.5B misses are harmful, not just ignored: "better wing
+  return to base" → Delta departs; ship names invented from the examples
+  (GTT Elysium); targeting phrases dropped. Going below 4-bit barely helps
+  speed on this CPU. Stay on qwen2.5:1.5b.
+- Measured and rejected for Whisper (CPU, faster-whisper, before it was
+  removed): small.en (2.9 s), tiny.en (0.4 s
+  but mishears names), beam 5 vs 1 (same speed), more than 8 threads
+  (slower, E-cores), Whisper hint length (no effect). Use `127.0.0.1`,
+  never `localhost`: on Windows, localhost added 2 s per request (IPv6 tried
+  first). Whisper's cost is mostly fixed (it always encodes a 30 s window).
+- Tested 2026-12-11: 22 typed phrases (16 old + 6 not in the examples) in
+  dry run, all correct after the fixes; TTS-spoken WAVs went through
+  Whisper → model correctly. NOT yet tested: a real push-to-talk with the
+  mic while the game is running.
+- **Pinned by the user (2026-12-11), not now:** a regex fast path that
+  skips the model for simple phrases ("target X", "<wing> attack my
+  target", "<wing> form on my wing") and only calls the model for anything
+  else. Would save ~0.8 s on those phrases. Come back to it later.
+- Ship names: the model writes what it hears (Title Case). No mission
+  dossier yet, so a misheard name is only "ignored" by the game.
+
+## Status (end of session 2026-12-11)
+
+Proven in game (FS Port, simulator mission sm1-08a, debug build):
+- Voice targeting: `Beta 3` and `Cargo Gamma` via `targeting.txt`. The plain
+  `player.Target` assignment worked; the SEXP fallback never fired.
+- Wingman orders: `Beta|guard|Cargo Gamma` via `commands.txt` logged
+  `Beta: guard Cargo Gamma (3/3 ship(s))`, and the HUD confirmation showed
+  in the top-left message area. This exercised wing resolution,
+  `isCommandable`, the friendly-target rule, `giveOrder` and order
+  replacement.
+- Walking `mn.Ships[i]` / `mn.Wings[i]` until an invalid handle works.
+- All temporary diagnostic code has been removed.
+
+**THE GAME-SIDE BRIDGE IS DONE AND WORKS.** Final test run (same mission;
+commands written by hand to the write folder with the tmp+rename protocol,
+each picked up and deleted within ~1–2 s). Log lines, verbatim:
+```
+[voicecmd] Alpha: form Alpha 1 (2/2 ship(s))
+[voicecmd] Alpha: attack Arjuna 2 (2/2 ship(s))
+[voicecmd] Beta: attack Arjuna 2 (3/3 ship(s))
+[voicecmd] ignored 'Gamma|attack|mytarget': no orderable ship or wing named 'Gamma'
+[voicecmd] ignored 'Delta|attack|mytarget': no orderable ship or wing named 'Delta'
+[voicecmd] ignored 'Beta|attack|Cargo Gamma': won't attack friendly Cargo Gamma
+```
+- `Alpha|form|`: no target defaults to the player; the player (Alpha 1)
+  is left out of its own wing's order (2/2 = Alpha 2 and 3).
+- One file with four `<wing>|attack|mytarget` lines and a hostile targeted:
+  `mytarget` resolved via `getSignature()`, enemy-target rule passed, each
+  line ran on its own, and lines for wings that don't exist were only
+  logged. The attack replaced Alpha's earlier form order.
+- `Beta|attack|Cargo Gamma` (friendly target): rejected with one log line,
+  no HUD message, and Beta kept its previous order.
+- sm1-08a has only Alpha and Beta as player-commandable wings.
+- The user chose to skip testing `depart` (a "none"-rule order); its code
+  path is the same as form/attack apart from the "takes no target" check.
+
+Next step: test the voice side (see above) live with the mic in game,
+then the ship dossier for the model. Possible
+addition: an `all` unit (every commandable ship), since the user's natural
+phrasing was "all ships"; for now the writer must send one line per wing.
+
+## Untested
+
+- the `set-player-target` SEXP fallback (never needed so far)
+- "none"-rule orders (depart, still): skipped by choice
+- the `"On Mission Start"` hook name (polling has worked across missions,
+  but not verified directly)
+
+Debug: debug build in Knossos; grep `[voicecmd]` in
+`%APPDATA%\HardLightProductions\FreeSpaceOpen\data\fs2_open.log`.

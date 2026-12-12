@@ -1,0 +1,14 @@
+certifi==2026.11.20
+cffi==2.1.1
+charset-normalizer==3.5.3
+idna==3.22
+keyboard==0.13.5
+numpy==2.5.5
+openvino==2026.5.1
+openvino-genai==2026.5.1.0
+openvino-telemetry==2026.5.1
+openvino-tokenizers==2026.5.1.0
+pycparser==3.12
+requests==2.34.2
+sounddevice==0.5.6
+urllib3==2.8.0
