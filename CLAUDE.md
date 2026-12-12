@@ -233,10 +233,22 @@ each picked up and deleted within ~1–2 s). Log lines, verbatim:
 - The user chose to skip testing `depart` (a "none"-rule order); its code
   path is the same as form/attack apart from the "takes no target" check.
 
-Next step: test the voice side (see above) live with the mic in game,
-then the ship dossier for the model. Possible
-addition: an `all` unit (every commandable ship), since the user's natural
-phrasing was "all ships"; for now the writer must send one line per wing.
+## Action items (set by the user 2026-12-11; on hold until they say go)
+
+1. **Ship dossier.** On mission start, write out every ship that will be
+   involved in the mission, and make it part of the model's prompt or
+   preamble (which one is decided later).
+2. **Regex fast path**, for basic targeting commands only.
+3. **More commands:** just basic targeting commands, for the regex.
+4. **Audiovisual feedback** when a command is carried out or ignored.
+5. **`all` unit in Lua**, like the comm menu's "All Fighters" (the engine
+   just loops over ships: player's team, fighter/bomber, not the player).
+   The Lua API has no send-to-all call, so loop and `giveOrder` each ship.
+   It replaces the hardcoded `ALL_WINGS` expansion in `ptt.py`.
+
+Decided, don't revisit: depart/still won't be tested (the user is confident
+they work). The handoff path stays hardcoded; the user will make a separate
+version for plain FS2. Also still open: the live mic test in game.
 
 ## Untested
 
