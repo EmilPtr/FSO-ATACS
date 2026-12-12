@@ -40,9 +40,6 @@ class Dossier:
         """Wings the player can order (friendly)."""
         return [w for w, rel in self.wings.items() if rel == "friendly"]
 
-    def names(self, relation=None):
-        return [s.name for s in self.ships if relation in (None, s.relation)]
-
 
 def parse(text):
     """dossier.txt text -> Dossier, or None if it isn't complete."""

@@ -1,10 +1,13 @@
 """Push-to-talk voice driver for VoiceCommandPipeReader.
 
 Hold PTT_KEY and speak; on release the recording goes to Whisper (speech ->
-text), then to the local Ollama model (text -> JSON commands), and the
-result is written to the game's handoff files:
-  kind "order"  -> commands.txt   (unit|order|target, one per line)
-  kind "target" -> targeting.txt  (ship name)
+text). A call that is only a basic targeting command goes straight to
+targeting.txt (fastpath.py); anything else goes to the local Ollama model,
+which answers in short lines:
+  "O unit|order|target" -> commands.txt   (one per line)
+  "T ship"              -> targeting.txt  (ship name)
+The mission's ship dossier (dossier.py) feeds the model, the Whisper hint
+and the name fixes.
 
 Usage (from the mod folder):
   voice\\.venv\\Scripts\\python voice\\ptt.py                 # push to talk

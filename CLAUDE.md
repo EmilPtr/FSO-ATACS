@@ -5,7 +5,7 @@ selecting targets by voice.
 
 Pipeline: Whisper (speech → text) → small local Ollama model (text → command
 lines) → writer drops a file in FSO's write folder → `content/data/scripts/voicecmd.lua`
-polls, issues, deletes. The game side is built; the voice side is not started yet.
+polls, issues, deletes. Both sides are built and work in game (2026-12-12).
 
 ## Layout
 
@@ -18,7 +18,9 @@ left off `-mod`. The package must be saved in mod.json for this to work.
 - `scripting.lua` is the FSO-generated Lua API reference (from the
   `-output_script_lua` flag in mod.json). Search it for any API question.
 - `commands.txt` and `targeting.txt` exist only while a command is waiting,
-  and live in the handoff folder below, never in the mod folder.
+  and live in the handoff folder below, never in the mod folder. The game
+  also writes `dossier.txt` there (see Formats); it stays.
+- `voice/`: the push-to-talk side (see "Voice side").
 
 ## Handoff folder (learned in testing, 2026-12-11)
 
@@ -131,10 +133,10 @@ left off `-mod`. The package must be saved in mod.json for this to work.
   neutral or Unknown team, so `guard` on them is rejected and `attack` on
   neutrals is allowed. Fix: use `player.Team:attacks(target.Team)` (IFF) in
   `planCommand`.
-- **Display names.** Only the internal `ship.Name` is matched, and the HUD can
-  show a different `ship.DisplayName`. The plan is a large ship dossier for
-  the Ollama model so it only outputs real internal names. Don't add
-  DisplayName matching in Lua unless that plan changes.
+- **Display names.** Lua matches only the internal `ship.Name`; the HUD can
+  show a different `ship.DisplayName`. Handled on the voice side: the
+  dossier lists both, and ptt.py maps a heard display name to the internal
+  one. Don't add DisplayName matching in Lua unless that changes.
 - **Dying and departing ships.** They can still be ordered, and can still be
   used as targets. Fix if needed: skip `isDying()`, `isDepartingWarp()` and
   `isDepartingDockbay()`.
@@ -153,7 +155,7 @@ left off `-mod`. The package must be saved in mod.json for this to work.
 ## Approximations and gaps in current rules
 
 - **Commandable ships.** These are ships on the player's team, in a wing,
-  and not the player. The mission's per-ship "accepted orders" (FRED Player
+  and not the player (for `all`: any fighter/bomber, wing or not). The mission's per-ship "accepted orders" (FRED Player
   Orders) is not exposed in the Lua API as far as was found, so ships the
   designer locked can still be ordered.
 - **Targetable ships.** Voice targeting refuses `HiddenFromSensors` ships and
@@ -298,15 +300,15 @@ each picked up and deleted within ~1–2 s). Log lines, verbatim:
 - The user chose to skip testing `depart` (a "none"-rule order); its code
   path is the same as form/attack apart from the "takes no target" check.
 
-## Action items (set by the user 2026-12-11; on hold until they say go)
+## Action items (set by the user 2026-12-11)
 
 1. **Ship dossier.** Done 2026-12-12, works in game (see Voice side).
 2+3. **Regex fast path + basic targeting commands**, combined by the user.
    Built 2026-12-12 (see Formats and Voice side); needs an in-game test.
 4. **Audiovisual feedback** when a command is carried out or ignored.
    Done 2026-12-12, works in game (see Formats).
-5. **`all` unit in Lua.** Built 2026-12-12 (see Formats); `ALL_WINGS` is
-   gone. Voice side dry-run tested; needs an in-game test.
+5. **`all` unit in Lua.** Done 2026-12-12, works in game (see Formats);
+   `ALL_WINGS` is gone.
 
 Decided, don't revisit: depart/still won't be tested (the user is confident
 they work). The handoff path stays hardcoded; the user will make a separate
@@ -314,6 +316,7 @@ version for plain FS2.
 
 ## Untested
 
+- the targeting fast path / key presses in game (items 2+3)
 - later-wave ship names in the dossier
 - the `set-player-target` SEXP fallback (never needed so far)
 - "none"-rule orders (depart, still): skipped by choice
