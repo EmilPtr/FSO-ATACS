@@ -1,6 +1,6 @@
 """Push-to-talk voice driver for VoiceCommandPipeReader.
 
-Hold PTT_KEY and speak; on release the recording goes to Whisper (speech ->
+Hold a PTT key (config.PTT_KEYS) and speak; on release the recording goes to Whisper (speech ->
 text). A call that is only a basic targeting command goes straight to
 targeting.txt (fastpath.py); anything else goes to the local Ollama model,
 which answers in short lines:
@@ -422,16 +422,19 @@ def run_push_to_talk(dry_run):
 
     threading.Thread(target=worker, daemon=True).start()
 
-    held = False
+    held = set()     # PTT keys down right now; recording while any is
 
     def on_key(event):
-        nonlocal held
-        if event.event_type == keyboard.KEY_DOWN and not held:   # ignore auto-repeat
-            held = True
-            rec.start()
-            log("[PTT] recording ...")
-        elif event.event_type == keyboard.KEY_UP and held:
-            held = False
+        key = event.name
+        if event.event_type == keyboard.KEY_DOWN:
+            if not held:                       # first key down starts it
+                rec.start()
+                log("[PTT] recording ...")
+            held.add(key)                      # auto-repeat: already in the set
+        elif event.event_type == keyboard.KEY_UP and key in held:
+            held.discard(key)
+            if held:                           # another PTT key still down
+                return
             audio = rec.stop()
             secs = len(audio) / config.SAMPLE_RATE
             if secs < config.MIN_RECORD_S:
@@ -439,8 +442,9 @@ def run_push_to_talk(dry_run):
             else:
                 jobs.put(audio[: int(config.MAX_RECORD_S * config.SAMPLE_RATE)])
 
-    keyboard.hook_key(config.PTT_KEY, on_key)
-    log(f"ready. hold [{config.PTT_KEY}] to talk. Ctrl+C here to quit."
+    for k in config.PTT_KEYS:
+        keyboard.hook_key(k, on_key)
+    log(f"ready. hold [{' or '.join(config.PTT_KEYS)}] to talk. Ctrl+C here to quit."
         + ("  (DRY RUN: nothing is written)" if dry_run else ""))
     log(f"handoff folder: {config.HANDOFF_DIR}")
     try:

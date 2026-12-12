@@ -476,28 +476,49 @@ for _, k in ipairs({
 }) do TARGET_KEYS[k] = true end
 
 local keyQueue    = {}   -- key names waiting to be pressed, oldest first
-local lastPressAt = -1   -- mission time of the last press
+local lastPressAt = -1   -- mission time of the last press or release
+local keyHeld     = false
 
 -- Script key presses only count in ADDITIVE (or OVERRIDE) button mode; the
--- engine ORs them into the player's keys and clears them after one frame
--- (FSO keycontrol.cpp). Another script's OVERRIDE mode is left alone.
+-- engine ORs them into the player's keys (FSO keycontrol.cpp). Another
+-- script's OVERRIDE mode is left alone.
+-- FSO 26.2.0 does NOT release a script key after a frame (newer FSO does):
+-- it stays held and fires every frame ("3 million times a second" with
+-- beeps, seen in game 2026-12-12). So the script releases it itself.
 local function pressKey(name)
   local mode = ba.setButtonControlMode()   -- no argument: just reads it
   if mode ~= "ADDITIVE" and mode ~= "OVERRIDE" then
     ba.setButtonControlMode(BUTTON_CONTROL_LUA_ADDITIVE)
     ba.getControlInfo():clearLuaButtonInfo()   -- drop stale bits from NORMAL mode
   end
-  ba.getControlInfo():useButtonControl(-1, name)
+  -- DOT call, not colon: FSO's useButtonControl reads (number, string)
+  -- with no self, so ":" puts the control_info where -1 should be and
+  -- raises an error popup (seen in game 2026-12-12).
+  ba.getControlInfo().useButtonControl(-1, name)
   log("pressed " .. name)
 end
 
--- One key per frame of mission time, so "turn off targeting, then next
--- hostile" are two separate presses. Paused = mission time stands still.
+local function releaseKeys()
+  local ok, err = pcall(function() ba.getControlInfo():clearLuaButtonInfo() end)
+  if not ok then log("key release error: " .. tostring(err)) end
+end
+
+-- Called every frame. A key is pressed in one frame and released on the
+-- next frame of mission time: the game reads keys once per frame, before
+-- this hook runs, so it sees exactly one press. Then the next key. Paused
+-- = mission time stands still, so nothing is pressed or released.
 local function pressQueuedKey()
-  if #keyQueue == 0 then return end
   local t = mn.getMissionTime()
   if t <= lastPressAt then return end
+  if keyHeld then
+    releaseKeys()
+    keyHeld = false
+    lastPressAt = t
+    return
+  end
+  if #keyQueue == 0 then return end
   lastPressAt = t
+  keyHeld = true          -- even if the press failed: releasing is harmless
   local ok, err = pcall(pressKey, table.remove(keyQueue, 1))
   if not ok then log("key press error: " .. tostring(err)) end
 end
@@ -737,6 +758,8 @@ engine.addHook("On Mission Start", function()
   dossierDone = false
   keyQueue    = {}
   lastPressAt = -1
+  if keyHeld then releaseKeys() end
+  keyHeld     = false
   -- pendingDelete is kept: a file left over from last mission still gets deleted
 end)
 

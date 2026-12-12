@@ -82,10 +82,16 @@ left off `-mod`. The package must be saved in mod.json for this to work.
   order, one per frame of mission time, after any name line. How (FSO
   source, 2026-12-12): `ba.setButtonControlMode(BUTTON_CONTROL_LUA_ADDITIVE)`
   once (script presses are ignored in NORMAL mode; another script's
-  OVERRIDE is left alone), then `ba.getControlInfo():useButtonControl(-1,
-  NAME)` (exact, case-sensitive IoActionId name). The engine ORs it into
-  the player's keys for one frame and runs the same code as a real key
-  press, including its own fail beep. Note the engine's typo:
+  OVERRIDE is left alone), then `ba.getControlInfo().useButtonControl(-1,
+  NAME)` (exact, case-sensitive IoActionId name). DOT call, not colon: the
+  engine reads `(number, string)` with no self, so `:` gives an error
+  popup (seen in game). `clearLuaButtonInfo` takes no arguments, so `:` is
+  harmless there. The engine ORs it into
+  the player's keys and runs the same code as a real key press, including
+  its own fail beep. FSO 26.2.0 does NOT release a script key (newer FSO
+  master does): it fired every frame, nonstop beeping, in game. So the
+  script releases it itself (`clearLuaButtonInfo`) on the next frame of
+  mission time, then presses the next queued key a frame later. Note the engine's typo:
   `TARGET_LAST_TRANMISSION_SENDER`.
 - `dossier.txt`: written BY THE GAME on the first poll of each mission
   (`.tmp`, then `cf.renameFile`; written directly if the rename fails).
@@ -169,7 +175,8 @@ Lives outside `content/`, so FSO never sees it. Python 3.12 venv in
 pinned in `voice/requirements.txt`). Run `voice\run.bat`, or
 `voice\.venv\Scripts\python voice\ptt.py [--text "..."] [--dry-run]`.
 
-- `config.py`: PTT key (default `caps lock`), handoff folder, Whisper and
+- `config.py`: PTT keys (`caps lock` and `space`; the user unbound Space
+  in the game's controls for this), handoff folder, Whisper and
   Ollama settings, dossier placement.
 - `prompt.py`: the long system preamble plus ~23 few-shot examples, sent
   as user/assistant turns of the SAME request (the user asked for no memory
