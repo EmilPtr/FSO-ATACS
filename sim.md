@@ -12,6 +12,7 @@ voice is too slow for in a dogfight.
 | Potentiometer | Throttle lever | Throttle (speed) |
 | 4 buttons | Handle, one under each finger (index, middle, ring, pinky) | Targeting |
 | Flick stick | Under the thumb | Toggles and weapons, one action per flick direction |
+| Flick stick button | Pressing the thumb stick in | Push-to-talk for ATACS (hold) |
 
 ## Throttle
 
@@ -41,6 +42,14 @@ Weapons go on up/down because you switch them often in a fight, and the
 two toggles go on left/right because you set them once and rarely touch
 them again.
 
+## Thumb stick button: push-to-talk
+
+| Input | Action | Why |
+|---|---|---|
+| Press in and **hold** | Talk to ATACS; release to send | Voice orders without taking a hand off the throttle or stick. |
+
+Hold it for the whole sentence. Presses shorter than 0.3 s are ignored.
+
 ## How the pieces work together
 
 - **Auto-targeting (thumb left)** means the middle-finger button is
@@ -50,7 +59,7 @@ them again.
   pointing at.
 - **Ring, then index or middle:** react to whoever is shooting you, then
   go back to your own target.
-- **Voice (ATACS, push-to-talk on Space)** covers everything else:
+- **Voice (ATACS, hold the thumb stick button)** covers everything else:
   "target the Orff's engines", "target Cargo Gamma", "Alpha, attack my
   target", "Beta, protect the Poseidon".
 
@@ -79,5 +88,14 @@ These are left out on purpose. Use voice or the keyboard:
 - **Flicks as button presses:** send each flick as a short button press
   (around 50 ms down, then up). The game reads buttons once per frame, so
   a press that's too short can be missed.
+- **Push-to-talk button:** ATACS listens for a keyboard key (Space by
+  default, `PTT_KEYS` in `voice/config.py`), not for joystick buttons. So
+  this button has to send Space as a keystroke: either the board shows up
+  as a joystick and a keyboard at once, or a tool like JoyToKey maps the
+  button to Space. Send key down on press and key up on release, not a
+  short pulse like the flicks. Keep Space unbound in the game's controls.
+- **No flicks while talking:** ignore flicks while the stick is pressed
+  in, and until it's back near the center after release. Otherwise a
+  thumb that leans while holding the button switches weapons.
 - **Pot:** a little smoothing and a small deadzone at both ends make sure
   the lever can reach exactly 0% and 100%.
