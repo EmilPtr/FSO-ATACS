@@ -135,6 +135,9 @@ through the model):
 |---|---|
 | "next / previous hostile", "nearest enemy" | cycles or picks the closest hostile |
 | "next / nearest friendly" | same for friendlies |
+| "target", "next", "next target", "previous", "cycle targets" | next / previous ship of any kind, like the T key |
+| "nearest ship", "target anything" | the closest targetable ship of any kind |
+| "next / previous / nearest neutral" | same for neutral ships (cargo, civilians, ...); the game has no key for this, so ATACS does it |
 | "target bomber", "next bomber" | hostile bombs and bombers |
 | "target turret", "next turret" | live turrets on your target |
 | "next / previous subsystem", "subsystem in my reticle" | subsystems |
@@ -161,8 +164,8 @@ CLAUDE.md                           detailed dev notes and engine findings
 ```
 
 The handoff format (`commands.txt`: `unit|order|target` per line;
-`targeting.txt`: a ship name, `@TARGETING_KEY`, or `#subsystem` /
-`#Ship Name|subsystem`) is documented at the top
+`targeting.txt`: a ship name, `@TARGETING_KEY`, `~neutral|next`, or
+`#subsystem` / `#Ship Name|subsystem`) is documented at the top
 of `atacs.lua` and in `CLAUDE.md`, if you want to drive it from
 something else.
 

@@ -355,7 +355,7 @@ def handle_text(text, dry_run=False):
 WHISPER_HINT = (
     "FreeSpace radio. Alpha, Beta, Gamma, Delta wing. Alpha 2, Beta 3. "
     "Attack my target. Form on my wing. Disable, disarm, guard, depart. "
-    "Target Arjuna 2. Cargo Gamma. GTC Orff. Target the nearest hostile, "
+    "Target Arjuna 2. Cargo Gamma. GTC Orff. Target the nearest hostile, next neutral, "
     "next bomber, turret, subsystem, the ship in my reticle, my attacker. "
     "Target their engines, weapons, sensors, comms, navigation, reactor, "
     "bridge, hangar bay. Clear target."

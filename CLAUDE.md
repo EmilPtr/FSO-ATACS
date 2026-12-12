@@ -102,7 +102,17 @@ left off `-mod`. The package must be saved in mod.json for this to work.
   stem. Intact + `Targetable` ones first, closest to the player first;
   saying it again while on a match moves to the next. Set with
   `player.TargetSubsystem = ss` (only ever a real subsystem) and read back.
-  Name lines run first, then `#` lines, then `@` keys are queued.
+  A line `~relation|direction` (2026-12-12; relation neutral/hostile/
+  friendly via `relationTo` = IFF, or `any` = no relation check, direction next/prev/nearest) cycles
+  ships in Lua: targetable, not dying/departing, sorted by distance;
+  next/prev step from the current target if it's in the list, else next
+  = closest, prev = farthest; then `targetByName`. Neutrals have no game
+  key, so this is the only way. The fast path also uses it for "nearest
+  hostile/friendly": pressing `STOP_TARGETING_SHIP` first (the old way)
+  makes FSO's `hud_cease_targeting` print "Deactivating targeting system"
+  and turn auto-targeting off (user saw the message on every call).
+  "Target bomber" is now just `TARGET_NEXT_BOMB`, no stop key.
+  Name lines run first, then `~`, then `#` lines, then `@` keys are queued.
   **FSO 26.2.0 ADDITIVE mode is a trap**
   (read in the release_26_2_0 source): after merging, it copies ALL of the
   player's keys of that frame back into the script buffer (`lua_bi = bi`),
@@ -280,8 +290,11 @@ pinned in `voice/requirements.txt`). Run `voice\run.bat`, or
   clear subsystem. Whisper often mishears "reticle" (user, 2026-12-12):
   `_RETICLE` also takes radical/radicle, ridicule, article, particle,
   vertical, retical... (guessed variants, the real ones weren't logged).
-  "Nearest X" = `STOP_TARGETING_SHIP` then the "next
-  closest" key. Anything else goes to the model. Tested on 35 typed
+  Also next/prev/nearest neutral (`~neutral|...`; "natural" too), and
+  plain "target" / "next" / "previous" / "cycle targets" = the T key
+  (`TARGET_NEXT`/`TARGET_PREV`); "nearest ship" / "target anything" =
+  `~any|nearest`.
+  "Nearest hostile/friendly/neutral" = `~x|nearest` (see Formats). Anything else goes to the model. Tested on 35 typed
   phrases (35/35).
   **User's decision (2026-12-12): targeting a specific ship or subsystem by
   name is NOT on the fast path**; the model does it. (It briefly was, with

@@ -1,10 +1,13 @@
 """Fast path: basic targeting phrases skip the model (~0.6 s saved).
 
-match(text) -> "@KEY" lines for targeting.txt, or None to send the text to
-the model as usual. Only a WHOLE call that is one targeting-KEY command
-matches ("next hostile", "target bomber", "clear target"): the game presses
-its own targeting key (see atacs.lua TARGET_KEYS). "nearest X" first turns
-targeting off, so the key's "next closest" starts from the closest.
+match(text) -> targeting.txt lines, or None to send the text to the model
+as usual. Only a WHOLE call that is one targeting command matches:
+  - "@KEY": the game presses its own targeting key ("next hostile",
+    "target bomber", "clear target"; see atacs.lua TARGET_KEYS).
+  - "~relation|direction": atacs.lua cycles ships itself. Used for
+    neutrals (no game key) and for "nearest hostile/friendly": the old way,
+    pressing STOP_TARGETING_SHIP first, made the game print "Deactivating
+    targeting system" and turn auto-targeting off.
 
 Targeting a specific ship or subsystem by name is NOT done here (the user's
 choice, 2026-12-12): the model handles it. This file only keeps
@@ -19,10 +22,13 @@ _VERB = (r"(?:(?:target|select|lock(?:\s+on)?(?:\s+to|\s+onto)?|get(?:\s+me)?|gi
 _ART = r"(?:(?:the|a|an|my|that|this)\s+)?"
 _HOSTILE = r"(?:hostile|enemy|enemies|bandit|bogey|bogie|hostiles|bandits|bogeys)"
 _FRIENDLY = r"(?:friendly|friendlies|friend|ally|allied|wingman|wingmen)"
+# Whisper often writes "natural" for "neutral"
+_NEUTRAL = r"(?:neutral|neutrals|natural|naturals|nutral|non\s*-?\s*hostile)"
 _SHIP = r"(?:\s+(?:ship|fighter|target|one|contact))?"
 _NEXT = r"(?:next|another)"
 _PREV = r"(?:previous|prev|last|prior)"
 _NEAR = r"(?:nearest|closest)"
+_ANY = r"(?:ship|target|contact|one|thing)"
 # "reticle" plus how Whisper mishears it (radical, ridicule, article, ...)
 _RETICLE = (r"(?:reticles?|reticules?|retic(?:al|le|ule)s?|ret+ical|rectical|radicals?|radicles?"
             r"|redical|ratical|ridicule|ridicules|article|particle|vertical"
@@ -40,14 +46,18 @@ _VERB_RULES = [
     # hostiles / friendlies
     (rf"{_PREV}\s+{_HOSTILE}{_SHIP}", ["TARGET_PREV_CLOSEST_HOSTILE"]),
     (rf"{_NEXT}\s+{_HOSTILE}{_SHIP}", ["TARGET_NEXT_CLOSEST_HOSTILE"]),
-    (rf"(?:{_NEAR}\s+)?{_HOSTILE}{_SHIP}", ["STOP_TARGETING_SHIP", "TARGET_NEXT_CLOSEST_HOSTILE"]),
+    (rf"(?:{_NEAR}\s+)?{_HOSTILE}{_SHIP}", ["~hostile|nearest"]),
     (rf"{_PREV}\s+{_FRIENDLY}{_SHIP}", ["TARGET_PREV_CLOSEST_FRIENDLY"]),
     (rf"{_NEXT}\s+{_FRIENDLY}{_SHIP}", ["TARGET_NEXT_CLOSEST_FRIENDLY"]),
-    (rf"(?:{_NEAR}\s+)?{_FRIENDLY}{_SHIP}", ["STOP_TARGETING_SHIP", "TARGET_NEXT_CLOSEST_FRIENDLY"]),
+    (rf"(?:{_NEAR}\s+)?{_FRIENDLY}{_SHIP}", ["~friendly|nearest"]),
+    # neutrals: the game has no key for them; atacs.lua cycles them itself
+    (rf"{_PREV}\s+{_NEUTRAL}{_SHIP}", ["~neutral|prev"]),
+    (rf"{_NEXT}\s+{_NEUTRAL}{_SHIP}", ["~neutral|next"]),
+    (rf"(?:{_NEAR}\s+)?{_NEUTRAL}{_SHIP}", ["~neutral|nearest"]),
     # bombs and bombers
     (rf"{_PREV}\s+(?:bomb|bomber|bombers|bombs)", ["TARGET_PREV_BOMB"]),
     (rf"{_NEXT}\s+(?:bomb|bomber|bombers|bombs)", ["TARGET_NEXT_BOMB"]),
-    (rf"(?:{_NEAR}\s+|incoming\s+)?(?:bomb|bomber|bombers|bombs)", ["STOP_TARGETING_SHIP", "TARGET_NEXT_BOMB"]),
+    (rf"(?:{_NEAR}\s+|incoming\s+)?(?:bomb|bomber|bombers|bombs)", ["TARGET_NEXT_BOMB"]),
     # subsystems and turrets (of the current target)
     (rf"(?:subsystem|sub\s*system)\s+(?:in|under|on)\s+{_ART}{_RETICLE}", ["TARGET_SUBOBJECT_IN_RETICLE"]),
     (rf"{_PREV}\s+(?:subsystem|sub\s*system)", ["TARGET_PREV_SUBOBJECT"]),
@@ -71,8 +81,10 @@ _VERB_RULES = [
     (r"(?:last\s+)?(?:sender|transmission|caller|speaker)|(?:who|whoever)\s+(?:just\s+)?(?:called|spoke|talked)",
      ["TARGET_LAST_TRANMISSION_SENDER"]),
     (rf"(?:{_NEAR}\s+)?(?:repair|support|rearm)\s+ship", ["TARGET_CLOSEST_REPAIR_SHIP"]),
-    (rf"{_PREV}\s+(?:ship|target|contact)", ["TARGET_PREV"]),
-    (rf"{_NEXT}\s+(?:ship|target|contact)", ["TARGET_NEXT"]),
+    # any ship, like the T key (TARGET_NEXT): "target", "next", "cycle targets"
+    (rf"{_PREV}(?:\s+{_ANY})?", ["TARGET_PREV"]),
+    (rf"{_NEXT}(?:\s+{_ANY})?|cycle(?:\s+(?:the\s+)?targets?)?|target", ["TARGET_NEXT"]),
+    (rf"{_NEAR}\s+{_ANY}|(?:{_NEAR}\s+)?any(?:thing|one|\s+ship|\s+target)|something", ["~any|nearest"]),
 ]
 
 # each rule in a group, so a "|" inside it doesn't split off the verb
@@ -125,5 +137,5 @@ def match(text):
         return None
     for rx, keys in _COMPILED:
         if rx.fullmatch(t):
-            return ["@" + k for k in keys]
+            return [k if k.startswith("~") else "@" + k for k in keys]
     return None

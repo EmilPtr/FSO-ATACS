@@ -28,6 +28,11 @@
 --   subsystem's HUD name or real name ("engine" finds "Engines" and
 --   "Engine02"). Saying it again while on a match moves to the next match
 --   (closest first).
+--   A line "~neutral|next" (or prev, nearest) cycles through ships of that
+--   relation like the "next closest hostile" key does; the game has no
+--   such key for neutrals. "~hostile|...", "~friendly|..." and "~any|..."
+--   (every targetable ship) work too.
+--   Order within a file: ship name, then "~", then "#", then "@" keys.
 --
 -- Names match exactly first, then case-insensitively.
 --
@@ -123,6 +128,13 @@ end
 
 local function sameTeam(a, b)
   return a.Team.Name == b.Team.Name
+end
+
+-- friendly / hostile / neutral, from the player's team's point of view (IFF)
+local function relationTo(team, playerTeam)
+  if team.Name == playerTeam.Name then return "friendly" end
+  if playerTeam:attacks(team) then return "hostile" end
+  return "neutral"
 end
 
 ------------------------------------------------------------------------
@@ -625,17 +637,72 @@ local function targetSubsystem(line)
   end
 end
 
--- "@KEY" lines are queued; "#subsystem" lines run after the ship name; of
--- the other lines, the last is a ship name.
+------------------------------------------------------------------------
+-- cycling ships by relation (the game has no "next neutral" key)
+------------------------------------------------------------------------
+-- "~neutral|next" / "|prev" / "|nearest" (also hostile, friendly, and
+-- any = every targetable ship). The
+-- candidates are targetable ships of that relation that aren't dying or
+-- leaving, closest to the player first, like the "next closest hostile"
+-- key. next/prev step on from the current target when it's one of them;
+-- otherwise next starts at the closest and prev at the farthest.
+local CYCLE_RELATIONS  = { neutral = true, hostile = true, friendly = true, any = true }
+local CYCLE_DIRECTIONS = { next = true, prev = true, nearest = true }
+
+local function cycleTarget(line)
+  local rel, dir = trim(line:sub(2)):lower():match("^([^|]*)|?(.*)$")
+  rel, dir = trim(rel), trim(dir)
+  if dir == "" then dir = "next" end
+  if not (CYCLE_RELATIONS[rel] and CYCLE_DIRECTIONS[dir]) then
+    log("ignored cycle '" .. line .. "': not ~neutral/hostile/friendly/any|next/prev/nearest")
+    failSound(SOUND_TARGET_FAIL) return
+  end
+
+  local m = scanMission()
+  local player = m.player
+  if not player then log("ignored cycle '" .. line .. "': no player ship") return end
+  local here = player.Position
+  local list = {}
+  for _, s in ipairs(m.ships) do
+    if isTargetable(s, player) and not s:isDying() and not s:isDepartingWarp()
+       and not s:isDepartingDockbay()
+       and (rel == "any" or relationTo(s.Team, player.Team) == rel) then
+      list[#list + 1] = { ship = s, dist = s.Position:getDistance(here) }
+    end
+  end
+  if #list == 0 then
+    log("ignored cycle '" .. line .. "': no " .. rel .. " ship to target")
+    failSound(SOUND_TARGET_FAIL) return
+  end
+  table.sort(list, function(a, b) return a.dist < b.dist end)
+
+  local idx = (dir == "prev") and #list or 1
+  local cur = resolveTarget(m, "mytarget")
+  if cur and dir ~= "nearest" then
+    local sig = cur:getSignature()
+    for i, e in ipairs(list) do
+      if e.ship:getSignature() == sig then
+        idx = (dir == "next") and (i % #list + 1) or ((i - 2) % #list + 1)
+        break
+      end
+    end
+  end
+  targetByName(list[idx].ship.Name)   -- logs "targeted ...", or beeps
+end
+
+-- "@KEY" lines are queued; "~" cycle and "#subsystem" lines run after the
+-- ship name; of the other lines, the last is a ship name.
 local function runTargetLines(lines)
-  local names, subs, keys = {}, {}, {}
+  local names, cycles, subs, keys = {}, {}, {}, {}
   for _, l in ipairs(lines) do
     local c = l:sub(1, 1)
     if c == "@" then keys[#keys + 1] = l
     elseif c == "#" then subs[#subs + 1] = l
+    elseif c == "~" then cycles[#cycles + 1] = l
     else names[#names + 1] = l end
   end
   if #names > 0 then targetByName(names[#names]) end
+  for _, l in ipairs(cycles) do cycleTarget(l) end
   for _, l in ipairs(subs) do targetSubsystem(l) end
   queueKeys(keys)
 end
@@ -769,12 +836,6 @@ end
 ------------------------------------------------------------------------
 -- ship dossier (see the format at the top)
 ------------------------------------------------------------------------
-local function relationTo(team, playerTeam)
-  if team.Name == playerTeam.Name then return "friendly" end
-  if playerTeam:attacks(team) then return "hostile" end
-  return "neutral"
-end
-
 -- "|" and line breaks would break the line format
 local function field(s)
   return (tostring(s or ""):gsub("[|\r\n]", " "))
